@@ -1,1 +1,267 @@
-A library to solve OR problems quantumly.
+# quantum-or-lib
+
+A backend-agnostic Python library for modelling and solving Operations Research problems using quantum circuits.
+
+---
+
+## Architecture
+
+```
+quantum_or_lib/
+├── core/               # Base classes and backend abstraction
+│   ├── circuit.py      # QCircuit — the backend-agnostic circuit wrapper
+│   ├── problem.py      # QuantumOptimizationProblem — base class for all problems
+│   └── mixins/         # Algorithm interfaces (GroverMixin, QAOAMixin, VQEMixin, FVQEMixin)
+├── primitives/         # Low-level gate operations
+│   ├── encodings.py    # Classical → quantum register encoding
+│   └── phase.py        # Phase rotation primitives (QAOA cost operator)
+├── arithmetic/         # Quantum arithmetic operations
+│   ├── adders.py       # Ripple-carry adder (add, cadd)
+│   ├── subtractors.py  # Subtractor (subs, csubs)
+│   ├── comparators.py  # leq, eq, neq
+│   ├── swaps.py        # swap, cswap, register variants
+│   └── counting.py     # popcount (Hamming weight)
+├── constraints/        # OR constraint oracles
+│   └── alldiff.py      # All-different constraint
+├── algorithms/         # Solving algorithms
+│   ├── grover.py       # Quantum Minimum Finding (Durr-Hoyer)
+│   ├── qaoa.py         # QAOA
+│   ├── vqe.py          # VQE
+│   └── fvqe.py         # Filtering VQE
+├── ansatz/             # Reusable parameterised circuit templates
+│   └── ry_brickwork.py # RY + brickwork CX ansatz
+├── runners/            # Circuit execution backends
+│   ├── aer_runner.py   # Qiskit Aer (MPS default)
+│   ├── ibm_runner.py   # IBM Quantum hardware
+│   └── matcha_runner.py # Quantum Matcha Tea (MPS/TTN)
+└── utils/              # Classical utilities
+    ├── bits.py         # bitfield, complement
+    ├── results.py      # counts processing
+    ├── graphs.py       # random graph generators
+    └── ...
+```
+
+---
+
+## Core design principles
+
+**Backend agnostic.** Every circuit in the lib is expressed in a minimal universal gate set (`H`, `X`, `CX`, `CCX`, `RZ`, `RX`, `RY`). The `QCircuit` wrapper translates to pytket or Qiskit internally. Nothing above `runners/` ever imports a backend library.
+
+```python
+qc = QCircuit(4, backend="qiskit")   # or "pytket"
+qc.h(0)
+qc.cx(0, 1)
+qc.rz(1.57, 2)
+```
+
+**Problem repos own the modelling.** The lib does not include problem implementations. Each problem lives in its own repo and inherits from `QuantumOptimizationProblem` plus the algorithm mixins it supports.
+
+**Strategy pattern throughout.** Algorithms accept callables — state preparation, ansatz, optimizer, cost function — so the problem repo controls all problem-specific logic without modifying the lib.
+
+---
+
+## Installation
+
+```bash
+# Core (Aer simulator)
+pip install quantum-or-lib
+
+# With IBM hardware support
+pip install quantum-or-lib[ibm]
+
+# With Matcha Tea support
+pip install quantum-or-lib[matcha]
+
+# Development (editable install from source)
+pip install -e https://gite.lirmm.fr/quantum/quantum-or-lib
+```
+
+---
+
+## Building a problem
+
+A problem repo inherits `QuantumOptimizationProblem` and the mixin(s) for the algorithm(s) it supports.
+
+```python
+from quantum_or_lib.core.problem import QuantumOptimizationProblem
+from quantum_or_lib.core.mixins.grover import GroverMixin
+from quantum_or_lib.core.mixins.qaoa import QAOAMixin
+from quantum_or_lib.core.circuit import QCircuit
+
+class MyProblem(QuantumOptimizationProblem, GroverMixin, QAOAMixin):
+
+    def __init__(self, data, backend="qiskit"):
+        super().__init__(name="MyProblem", backend=backend)
+        self.data = data
+
+    @property
+    def num_qubits(self) -> int:
+        # Total qubits including ancillas
+        return ...
+
+    @property
+    def num_decision_qubits(self) -> int:
+        # Only the solution variables — Grover diffuser acts on these
+        return ...
+
+    def get_ancillas(self) -> list:
+        # Qubit indices available to borrow (must be |0⟩ after oracle)
+        return ...
+
+    def get_grover_oracle(self, threshold=None) -> QCircuit:
+        qc = QCircuit(self.num_qubits, backend=self.backend, name="Oracle")
+        # build oracle using lib primitives and arithmetic
+        return qc
+
+    def get_cost_hamiltonian(self) -> list:
+        # list of (coefficient, pauli_string) tuples
+        return [(1.0, 'ZZI'), (-0.5, 'IZI')]
+
+    def get_state_preparation(self) -> QCircuit:
+        qc = QCircuit(self.num_qubits, num_clbits=self.num_decision_qubits,
+                      backend=self.backend, name="StatePrep")
+        for i in range(self.num_decision_qubits):
+            qc.h(i)
+        return qc
+
+    def cost(self, bitstring: str) -> float:
+        # classical cost evaluation
+        return ...
+
+    def is_feasible(self, bitstring: str, threshold) -> bool:
+        # classical feasibility check
+        return ...
+```
+
+---
+
+## Running an algorithm
+
+```python
+from quantum_or_lib.algorithms import Grover, QAOA, VQE
+from quantum_or_lib.runners import AerRunner
+from quantum_or_lib.ansatz.ry_brickwork import ry_brickwork_ansatz
+from scipy.optimize import minimize
+
+problem = MyProblem(data=my_data, backend="qiskit")
+runner  = AerRunner(method="matrix_product_state")
+
+# Grover — quantum minimum finding
+algorithm = Grover(
+    problem=problem,
+    runner=runner,
+    cost_fn=problem.cost,
+    feasibility_fn=problem.is_feasible,
+)
+result = algorithm.run(initial_threshold=100, num_shots=1024, verbose=True)
+
+# QAOA
+algorithm = QAOA(
+    problem=problem,
+    runner=runner,
+    optimizer=lambda f, x0, maxiter=None: minimize(
+        f, x0, method="COBYLA",
+        options={"maxiter": maxiter} if maxiter else {}
+    ),
+)
+result = algorithm.run(p=3, num_shots=1024, maxiter=200, verbose=True)
+
+# VQE
+algorithm = VQE(
+    problem=problem,
+    runner=runner,
+    ansatz=ry_brickwork_ansatz,
+    optimizer=lambda f, x0, maxiter=None: minimize(f, x0, method="COBYLA"),
+)
+result = algorithm.run(p=2, num_shots=1024)
+```
+
+---
+
+## Results
+
+Every algorithm returns the same `OptimizationResult`:
+
+```python
+result.best_bitstring   # str  — best solution found
+result.best_cost        # float — cost of best solution
+result.counts           # dict  — full measurement counts {bitstring: occurrences}
+result.energy_history   # list  — cost/energy recorded at each iteration
+result.optimal_params   # np.ndarray | None — final parameters (None for Grover)
+```
+
+---
+
+## Using arithmetic and constraints
+
+All arithmetic operations follow the same pattern — `apply_*` modifies an existing circuit in place, factory functions return a standalone subcircuit:
+
+```python
+from quantum_or_lib.arithmetic.adders import apply_add, add
+from quantum_or_lib.arithmetic.comparators import apply_leq
+from quantum_or_lib.arithmetic.counting import apply_popcount
+from quantum_or_lib.constraints.alldiff import apply_all_diff
+
+# In-place on an existing circuit
+apply_add(qc, carry, a, b)         # b += a
+apply_leq(qc, carry, a, b, res)    # res = (a <= b)
+apply_popcount(qc, carry, a, b, anc)  # b = popcount(a)
+
+# Standalone subcircuit (appendable as a gate)
+adder_circuit = add(n=4, backend="qiskit")
+```
+
+---
+
+## Runners
+
+| Runner                                           | Backend              | Notes                                     |
+| ------------------------------------------------ | -------------------- | ----------------------------------------- |
+| `AerRunner()`                                    | Qiskit Aer MPS       | Default, memory-efficient                 |
+| `AerRunner(method="statevector")`                | Qiskit Aer exact     | Exponential memory, small circuits only   |
+| `IBMRunner(token=...)`                           | IBM Quantum hardware | Least busy backend by default             |
+| `IBMRunner(token=..., backend_name="ibm_kyoto")` | Specific IBM backend |                                           |
+| `MatchaRunner()`                                 | Matcha Tea MPS       | Tensor network, low-entanglement circuits |
+
+The runner and problem must use the same backend:
+
+```python
+problem = MyProblem(backend="qiskit")
+runner  = AerRunner()   # Aer always uses qiskit circuits
+```
+
+---
+
+## Adding a new backend
+
+Implement `BaseRunner` — two required methods, one optional:
+
+```python
+from quantum_or_lib.runners._base import BaseRunner
+
+class MyRunner(BaseRunner):
+    def execute(self, circuit, shots) -> dict:
+        native = circuit.native()   # get the backend's circuit object
+        # run and return {bitstring: count}
+        ...
+
+    def expectation_value(self, circuit, hamiltonian) -> float:
+        # compute <psi|H|psi>
+        ...
+
+    def filtered_expectation_value(self, circuit, hamiltonian, filter_order) -> float:
+        # only needed for FVQE
+        ...
+```
+
+---
+
+## Example problem repo structure
+
+```
+my-problem-repo/
+├── problem.py          # MyProblem(QuantumOptimizationProblem, GroverMixin, ...)
+├── main.py             # argparse entry point
+├── pyproject.toml      # depends on quantum-or-lib
+└── requirements.txt    # pinned environment snapshot
+```
