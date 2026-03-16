@@ -1,0 +1,238 @@
+"""
+quantum_or_lib/algorithms/grover.py
+
+Quantum Minimum Finding via Grover search (Durr & Hoyer 1996).
+
+Outer loop — runs as long as improvements are found:
+    Inner loop — m starts at 1, grows by x4/3 each step up to sqrt(2^n):
+        1. Pick a random number of Grover iterations in [1, ceil(m)]
+        2. Run the oracle + diffuser circuit
+        3. If the measurement is a valid solution below the current threshold:
+           update the threshold and restart the outer loop
+
+Terminates when the inner loop exhausts its full budget without improvement.
+
+Usage:
+
+    from quantum_or_lib.algorithms.grover import Grover
+
+    algorithm = Grover(
+        problem=my_problem,
+        runner=my_runner,
+        cost_fn=lambda bits: my_cost(bits),
+        feasibility_fn=lambda bits, threshold: is_valid(bits) and cost(bits) < threshold,
+    )
+    result = algorithm.run(num_shots=1024, verbose=True)
+"""
+
+import math
+import random
+from tqdm import tqdm
+from quantum_or_lib.algorithms._base import BaseAlgorithm
+from quantum_or_lib.algorithms._result import OptimizationResult
+from quantum_or_lib.core.mixins.grover import GroverMixin
+
+
+class Grover(BaseAlgorithm):
+    """
+    Quantum Minimum Finding via the Durr-Hoyer algorithm.
+
+    The outer loop keeps searching as long as improvements are found.
+    The inner loop randomly picks iteration counts following the
+    Durr-Hoyer schedule, stopping as soon as a better feasible
+    solution is measured.
+    """
+
+    def __init__(self, problem, runner, cost_fn, feasibility_fn):
+        """
+        Args:
+            problem:        QuantumOptimizationProblem implementing GroverMixin.
+            runner:         runner providing execute(circuit, shots) -> counts.
+            cost_fn:        callable(bitstring: str) -> float.
+                            Returns the cost of a measurement outcome classically.
+            feasibility_fn: callable(bitstring: str, threshold: float) -> bool.
+                            Returns True if the bitstring is a valid solution
+                            strictly below the given threshold.
+
+        Raises:
+            TypeError: if problem does not implement GroverMixin.
+        """
+        if not isinstance(problem, GroverMixin):
+            raise TypeError(
+                f"Grover requires the problem to implement GroverMixin "
+                f"(get_grover_oracle). Got {type(problem).__name__}."
+            )
+        super().__init__(problem, runner)
+        self.cost_fn = cost_fn
+        self.feasibility_fn = feasibility_fn
+
+    def run(
+        self,
+        initial_threshold: float = None,
+        num_shots: int = 1024,
+        state_prep=None,
+        verbose: bool = False,
+    ) -> OptimizationResult:
+        """
+        Runs Quantum Minimum Finding.
+
+        Args:
+            initial_threshold: starting cost upper bound. The algorithm searches
+                               for solutions strictly below this value.
+                               If None, the problem must provide one via
+                               get_grover_oracle(threshold=None) marking all
+                               feasible states.
+            num_shots:         number of measurement shots per circuit execution.
+            state_prep:        optional callable returning a state preparation
+                               QCircuit. Defaults to problem.get_state_preparation().
+            verbose:           if True, prints full iteration details.
+                               if False, only prints improvements and final result.
+
+        Returns:
+            OptimizationResult with:
+                best_bitstring:  best feasible solution found.
+                best_cost:       cost of best_bitstring.
+                counts:          measurement counts from the last improving run.
+                energy_history:  best cost recorded each time an improvement was found.
+                optimal_params:  None (Grover has no continuous parameters).
+
+        Raises:
+            ValueError: if num_shots <= 0.
+        """
+        if num_shots <= 0:
+            raise ValueError(f"num_shots must be positive, got {num_shots}.")
+
+        if state_prep is None:
+            state_prep = self.problem.get_state_preparation
+
+        n = self.problem.num_decision_qubits
+        inner_budget = math.floor(math.sqrt(2**n))
+        threshold = initial_threshold
+        best = None
+        best_cost = float("inf")
+        best_counts = {}
+        energy_history = []
+        outer_iter = 0
+
+        print(f"\n[Grover — {self.problem.name}]")
+        if threshold is not None:
+            print(f"Initial threshold: {threshold}")
+
+        improved = True
+        while improved:
+            improved = False
+            outer_iter += 1
+
+            if verbose:
+                print(f"\n  Outer iteration {outer_iter} — searching below {threshold}")
+
+            m = 1.0
+            # tqdm on inner loop: total is the budget (approximate step count)
+            pbar = tqdm(
+                total=inner_budget,
+                desc=f"  Outer {outer_iter}",
+                unit="step",
+                leave=verbose,  # keep bar printed if verbose, erase if not
+                bar_format="{l_bar}{bar}| {n:.0f}/{total} steps [{elapsed}<{remaining}]",
+            )
+
+            while m <= inner_budget:
+                n_grover = random.randint(1, math.ceil(m))
+
+                if verbose:
+                    pbar.set_postfix(m=f"{m:.1f}", grover_iters=n_grover)
+
+                circuit = self._build_grover_circuit(state_prep, threshold, n_grover)
+                counts = self.runner.execute(circuit, num_shots)
+                candidate = max(counts, key=counts.get)
+
+                if self.feasibility_fn(candidate, threshold):
+                    cost = self.cost_fn(candidate)
+                    best = candidate
+                    best_cost = cost
+                    best_counts = counts
+                    threshold = cost
+                    energy_history.append(best_cost)
+                    improved = True
+
+                    pbar.set_postfix(status=f"✓ improvement: cost={cost:.4f}")
+                    pbar.close()
+                    print(f"  ✓ Improvement found: {candidate}  cost={cost:.4f}")
+                    break
+                else:
+                    if verbose:
+                        pbar.set_postfix(m=f"{m:.1f}", status="✗ no improvement")
+
+                m_prev = m
+                m *= 4 / 3
+                pbar.update(m - m_prev)
+
+            if not improved:
+                pbar.close()
+                if verbose:
+                    print("  Inner budget exhausted — no improvement.")
+
+        print(f"\n{'─' * 50}")
+        if best is not None:
+            print(
+                f"  Best: {best}  |  Cost: {best_cost:.4f}  |  Outer iterations: {outer_iter}"
+            )
+        else:
+            print("  No feasible solution found.")
+        print(f"{'─' * 50}\n")
+
+        return OptimizationResult(
+            best_bitstring=best if best is not None else "",
+            best_cost=best_cost,
+            counts=best_counts,
+            energy_history=energy_history,
+            optimal_params=None,
+        )
+
+    def _build_grover_circuit(self, state_prep, threshold, k: int):
+        """
+        Builds a Grover circuit: state prep followed by k oracle+diffuser rounds.
+
+        Args:
+            state_prep: callable returning the initial state QCircuit.
+            threshold:  current cost threshold passed to the oracle.
+            k:          number of Grover iterations (oracle + diffuser).
+
+        Returns:
+            QCircuit implementing the Grover search.
+        """
+        total_qubits = self.problem.num_qubits
+        decision_qubits = self.problem.num_decision_qubits
+        ancillas = self.problem.get_ancillas()
+        qc = state_prep()
+        oracle = self.problem.get_grover_oracle(threshold=threshold)
+
+        for _ in range(k):
+            qc.append(oracle, list(range(total_qubits)))
+            self._apply_diffuser(qc, decision_qubits, ancillas)
+
+        qc.measure(list(range(decision_qubits)), list(range(decision_qubits)))
+
+        return qc
+
+    def _apply_diffuser(self, qc, n: int, ancillas: list = None):
+        """
+        Applies the Grover diffuser (inversion about the mean) in place.
+        H·X·MCZ·X·H where MCZ = H·MCX·H on last qubit.
+
+        Args:
+            qc: QCircuit to append gates to.
+            n:  number of qubits.
+
+        Returns:
+            None. Modifies qc in place.
+        """
+        for i in range(n):
+            qc.h(i)
+            qc.x(i)
+        qc.h(n - 1)
+        qc.mcx(list(range(n - 1)), n - 1, ancillas)
+        qc.h(n - 1)
+        for i in range(n):
+            qc.x(i)
+            qc.h(i)

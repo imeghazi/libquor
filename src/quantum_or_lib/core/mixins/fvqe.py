@@ -1,0 +1,83 @@
+"""
+quantum_or_lib/core/mixins/fvqe.py
+
+Interface mixin for problems solvable via FVQE
+(Filtering Variational Quantum Eigensolver).
+
+FVQE extends VQE by applying a filter operator to amplify contributions
+from the target eigenstate before variational optimisation. This makes it
+more robust for problems with dense spectra or near-degenerate ground states,
+common in combinatorial optimisation.
+
+Reference: Amaro et al. (2022) — "Filtering variational quantum algorithms
+for combinatorial optimisation"
+
+Hamiltonians follow the same (coefficient, pauli_string) convention as QAOAMixin.
+
+Example:
+
+    class TSPProblem(QuantumOptimizationProblem, FVQEMixin):
+        def get_hamiltonian(self):
+            return [(1.0, 'ZZI'), ...]
+
+        def get_filter_order(self):
+            return 3
+"""
+
+from abc import ABC, abstractmethod
+
+
+class FVQEMixin(ABC):
+    """
+    Interface for problems solvable via FVQE.
+
+    Extends the VQE interface with a filter operator that suppresses
+    high-energy eigenstates before variational optimisation.
+    """
+
+    @abstractmethod
+    def get_hamiltonian(self) -> list:
+        """
+        Returns the problem Hamiltonian as a list of (coefficient, pauli_string) tuples.
+
+        Args:
+            None
+
+        Returns:
+            List of (float, str) tuples where each string has length num_qubits
+            and contains only 'I', 'X', 'Y', 'Z' characters.
+
+        Example:
+            [(1.0, 'ZZI'), (-0.5, 'IZI'), (0.25, 'IIZ')]
+        """
+        pass
+
+    def get_filter_order(self) -> int:
+        """
+        Returns the order of the filter operator applied before optimisation.
+
+        Higher order = stronger filtering of high-energy states, but deeper circuit.
+        Override to tune this for your specific problem and hardware constraints.
+
+        Args:
+            None
+
+        Returns:
+            Filter order as a positive integer. Default is 1.
+        """
+        return 1
+
+    def get_ansatz_parameters(self) -> dict:
+        """
+        Returns optional hints for ansatz construction and initialisation.
+
+        Args:
+            None
+
+        Returns:
+            Dict of ansatz hints. Default is an empty dict.
+            Recognised keys (all optional):
+                'num_layers' (int):   suggested number of ansatz repetitions.
+                'initial_params' (list[float]): suggested initial parameter values.
+        """
+        return {}
