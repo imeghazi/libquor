@@ -5,5 +5,5 @@ build-backend = "setuptools.build-meta"
 [project]
 name = "quantum-or-lib"
 version = "0.1.0"
-description = "Quantum Optimisation Research Library"
+description = "Quantum Operations Research Library"
 dependencies = []
