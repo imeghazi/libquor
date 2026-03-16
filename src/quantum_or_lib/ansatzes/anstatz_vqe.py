@@ -3,29 +3,6 @@ from qiskit.circuit.library.standard_gates import RYGate
 import numpy as np
 
 
-def z_i(
-    qc: QuantumCircuit,
-    angle: float,
-    gamma: float,
-    norm_coef: float,
-    q_1,
-    q_2=None,
-    q_3=None,
-):
-    if q_2 is None and q_3 is None:
-        qc.rz(angle * gamma * norm_coef * 2, q_1)
-    elif q_3 is None:
-        qc.cx(q_1, q_2)
-        qc.rz(angle * gamma * norm_coef * 2, q_2)
-        qc.cx(q_1, q_2)
-    else:
-        qc.cx(q_1, q_2)
-        qc.cx(q_2, q_3)
-        qc.rz(angle * gamma * norm_coef * 2, q_3)
-        qc.cx(q_2, q_3)
-        qc.cx(q_1, q_2)
-
-
 ######################## ANSTAZ ################################
 
 
