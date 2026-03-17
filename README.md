@@ -63,15 +63,6 @@ qc.rz(1.57, 2)
 ## Installation
 
 ```bash
-# Core (Aer simulator)
-pip install quantum-or-lib
-
-# With IBM hardware support
-pip install quantum-or-lib[ibm]
-
-# With Matcha Tea support
-pip install quantum-or-lib[matcha]
-
 # Development (editable install from source)
 pip install -e https://gite.lirmm.fr/quantum/quantum-or-lib
 ```
