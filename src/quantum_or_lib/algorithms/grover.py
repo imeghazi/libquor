@@ -15,6 +15,7 @@ Terminates when the inner loop exhausts its full budget without improvement.
 Usage:
 
     from quantum_or_lib.algorithms.grover import Grover
+    from quantum_or_lib.core.output import OutputLevel
 
     algorithm = Grover(
         problem=my_problem,
@@ -22,7 +23,7 @@ Usage:
         cost_fn=lambda bits: my_cost(bits),
         feasibility_fn=lambda bits, threshold: is_valid(bits) and cost(bits) < threshold,
     )
-    result = algorithm.run(num_shots=1024, verbose=True)
+    result = algorithm.run(num_shots=1024, output_level=OutputLevel.VERBOSE)
 """
 
 import math
@@ -31,6 +32,8 @@ from tqdm import tqdm
 from quantum_or_lib.algorithms._base import BaseAlgorithm
 from quantum_or_lib.algorithms._result import OptimizationResult
 from quantum_or_lib.core.mixins.grover import GroverMixin
+from quantum_or_lib.core.output import OutputLevel
+from quantum_or_lib.core.circuit import QCircuit
 
 
 class Grover(BaseAlgorithm):
@@ -71,7 +74,7 @@ class Grover(BaseAlgorithm):
         initial_threshold: float = None,
         num_shots: int = 1024,
         state_prep=None,
-        verbose: bool = False,
+        output_level: OutputLevel = OutputLevel.COMPACT,
     ) -> OptimizationResult:
         """
         Runs Quantum Minimum Finding.
@@ -85,8 +88,9 @@ class Grover(BaseAlgorithm):
             num_shots:         number of measurement shots per circuit execution.
             state_prep:        optional callable returning a state preparation
                                QCircuit. Defaults to problem.get_state_preparation().
-            verbose:           if True, prints full iteration details.
-                               if False, only prints improvements and final result.
+            output_level:      OutputLevel.COMPACT  — progress bar only (default).
+                               OutputLevel.VERBOSE  — progress bar + iteration details.
+                               OutputLevel.DEBUG    — verbose + raw counts and circuit info.
 
         Returns:
             OptimizationResult with:
@@ -102,6 +106,9 @@ class Grover(BaseAlgorithm):
         if num_shots <= 0:
             raise ValueError(f"num_shots must be positive, got {num_shots}.")
 
+        show_verbose = output_level != OutputLevel.COMPACT
+        show_debug = output_level == OutputLevel.DEBUG
+
         if state_prep is None:
             state_prep = self.problem.get_state_preparation
 
@@ -115,36 +122,47 @@ class Grover(BaseAlgorithm):
         outer_iter = 0
 
         print(f"\n[Grover — {self.problem.name}]")
-        if threshold is not None:
-            print(f"Initial threshold: {threshold}")
+        if show_verbose and threshold is not None:
+            print(
+                f"Decision qubits: {n}  |  Inner budget: {inner_budget}  |  Initial threshold: {threshold}"
+            )
+
+        if show_debug:
+            circuit = self.build_circuit(threshold=threshold, k=1)
+            circuit.draw(output="mpl", filename="./img/circuit-grover.png", scale=0.2)
 
         improved = True
         while improved:
             improved = False
             outer_iter += 1
 
-            if verbose:
+            if show_verbose:
                 print(f"\n  Outer iteration {outer_iter} — searching below {threshold}")
 
             m = 1.0
-            # tqdm on inner loop: total is the budget (approximate step count)
             pbar = tqdm(
                 total=inner_budget,
                 desc=f"  Outer {outer_iter}",
                 unit="step",
-                leave=verbose,  # keep bar printed if verbose, erase if not
+                leave=show_verbose,
                 bar_format="{l_bar}{bar}| {n:.0f}/{total} steps [{elapsed}<{remaining}]",
             )
 
             while m <= inner_budget:
                 n_grover = random.randint(1, math.ceil(m))
-
-                if verbose:
-                    pbar.set_postfix(m=f"{m:.1f}", grover_iters=n_grover)
-
                 circuit = self._build_grover_circuit(state_prep, threshold, n_grover)
                 counts = self.runner.execute(circuit, num_shots)
                 candidate = max(counts, key=counts.get)
+
+                if show_verbose:
+                    pbar.set_postfix(m=f"{m:.1f}", grover_iters=n_grover)
+                if show_debug:
+                    top_counts = dict(
+                        sorted(counts.items(), key=lambda x: x[1], reverse=True)[:5]
+                    )
+                    tqdm.write(
+                        f"    counts={top_counts}{'...' if len(counts) > 5 else ''}"
+                    )
 
                 if self.feasibility_fn(candidate, threshold):
                     cost = self.cost_fn(candidate)
@@ -155,13 +173,13 @@ class Grover(BaseAlgorithm):
                     energy_history.append(best_cost)
                     improved = True
 
-                    pbar.set_postfix(status=f"✓ improvement: cost={cost:.4f}")
+                    pbar.set_postfix(status=f"✓ cost={cost:.4f}")
                     pbar.close()
-                    print(f"  ✓ Improvement found: {candidate}  cost={cost:.4f}")
+                    print(f"  ✓ Improvement: {candidate}  cost={cost:.4f}")
                     break
                 else:
-                    if verbose:
-                        pbar.set_postfix(m=f"{m:.1f}", status="✗ no improvement")
+                    if show_verbose:
+                        pbar.set_postfix(m=f"{m:.1f}", status="✗")
 
                 m_prev = m
                 m *= 4 / 3
@@ -169,7 +187,7 @@ class Grover(BaseAlgorithm):
 
             if not improved:
                 pbar.close()
-                if verbose:
+                if show_verbose:
                     print("  Inner budget exhausted — no improvement.")
 
         print(f"\n{'─' * 50}")
@@ -204,14 +222,24 @@ class Grover(BaseAlgorithm):
         total_qubits = self.problem.num_qubits
         decision_qubits = self.problem.num_decision_qubits
         ancillas = self.problem.get_ancillas()
-        qc = state_prep()
+
+        qc = QCircuit(total_qubits)
+        state_prep_circuit = state_prep()
         oracle = self.problem.get_grover_oracle(threshold=threshold)
 
+        qc.append(
+            state_prep_circuit,
+            list(range(decision_qubits))
+            + list(range(total_qubits))[total_qubits - 1 :],
+        )
         for _ in range(k):
             qc.append(oracle, list(range(total_qubits)))
             self._apply_diffuser(qc, decision_qubits, ancillas)
 
-        qc.measure(list(range(decision_qubits)), list(range(decision_qubits)))
+        qc.measure(
+            list(range(decision_qubits)),
+            list(range(decision_qubits)),
+        )
 
         return qc
 
@@ -221,8 +249,9 @@ class Grover(BaseAlgorithm):
         H·X·MCZ·X·H where MCZ = H·MCX·H on last qubit.
 
         Args:
-            qc: QCircuit to append gates to.
-            n:  number of qubits.
+            qc:       QCircuit to append gates to.
+            n:        number of decision qubits.
+            ancillas: ancilla qubits for MCX decomposition.
 
         Returns:
             None. Modifies qc in place.
@@ -236,3 +265,8 @@ class Grover(BaseAlgorithm):
         for i in range(n):
             qc.x(i)
             qc.h(i)
+
+    def build_circuit(self, threshold, k: int, state_prep=None) -> QCircuit:
+        if state_prep is None:
+            state_prep = self.problem.get_grover_state_preparation
+        return self._build_grover_circuit(state_prep, threshold, k)

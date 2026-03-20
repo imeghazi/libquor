@@ -15,6 +15,7 @@ dependencies = [
     "qiskit",
     "qiskit-aer",
     "scipy",
+    "pylatexenc"
 ]
 
 [project.optional-dependencies]

@@ -3,25 +3,23 @@ quantum_or_lib/algorithms/qaoa.py
 
 Quantum Approximate Optimisation Algorithm (QAOA).
 
-Alternates between a cost unitary (from the problem Hamiltonian) and a
-mixer unitary (from the mixer Hamiltonian) for p layers, with classically
-optimised parameters gamma and beta.
-
-The problem must implement QAOAMixin.
-
 Reference: Farhi et al. (2014) — "A Quantum Approximate Optimization Algorithm"
 
 Usage:
 
     from quantum_or_lib.algorithms.qaoa import QAOA
+    from quantum_or_lib.core.output import OutputLevel
     from scipy.optimize import minimize
 
     algorithm = QAOA(
         problem=my_problem,
         runner=my_runner,
-        optimizer=lambda f, x0: minimize(f, x0, method='COBYLA'),
+        optimizer=lambda f, x0, maxiter=None: minimize(
+            f, x0, method='COBYLA',
+            options={'maxiter': maxiter} if maxiter else {}
+        ),
     )
-    result = algorithm.run(p=3, num_shots=1024, verbose=True)
+    result = algorithm.run(p=3, num_shots=1024, output_level=OutputLevel.VERBOSE)
 """
 
 import numpy as np
@@ -29,24 +27,21 @@ from tqdm import tqdm
 from quantum_or_lib.algorithms._base import BaseAlgorithm
 from quantum_or_lib.algorithms._result import OptimizationResult
 from quantum_or_lib.core.mixins.qaoa import QAOAMixin
+from quantum_or_lib.core.output import OutputLevel
+from quantum_or_lib.core.circuit import QCircuit
 
 
 class QAOA(BaseAlgorithm):
     """
     QAOA with injectable classical optimizer and configurable state preparation.
-
-    The optimizer callable must accept (objective_fn, initial_params) and
-    return an object with a .x attribute holding the optimal parameters,
-    matching scipy.optimize.minimize's return interface.
     """
 
     def __init__(self, problem, runner, optimizer):
         """
         Args:
             problem:   QuantumOptimizationProblem implementing QAOAMixin.
-            runner:    runner providing execute(circuit, shots) -> counts
-                       and expectation_value(circuit, hamiltonian) -> float.
-            optimizer: callable(objective_fn, initial_params) -> result.
+            runner:    runner providing execute() and expectation_value().
+            optimizer: callable(objective_fn, initial_params, maxiter=None) -> result.
                        result.x must contain the optimal parameters.
 
         Raises:
@@ -67,32 +62,24 @@ class QAOA(BaseAlgorithm):
         initial_params: np.ndarray = None,
         state_prep=None,
         maxiter: int = None,
-        verbose: bool = False,
+        output_level: OutputLevel = OutputLevel.COMPACT,
     ) -> OptimizationResult:
         """
         Runs QAOA for p layers.
 
         Args:
-            p:              number of QAOA layers (depth).
-            num_shots:      number of measurement shots for final sampling.
-            initial_params: initial gamma and beta values, shape (2*p,).
-                            If None, initialised uniformly in [0, 2π].
-            state_prep:     optional callable returning a state preparation
-                            QCircuit. Defaults to problem.get_state_preparation().
-            maxiter:        maximum number of optimizer calls. If provided,
-                            passed to the optimizer and used for the progress bar.
-                            If None, the optimizer runs until convergence.
-            verbose:        if True, prints energy and parameters at each
-                            optimizer call.
-                            if False, only the progress bar is shown.
+            p:              number of QAOA layers.
+            num_shots:      number of shots for final sampling.
+            initial_params: initial gamma and beta, shape (2*p,).
+            state_prep:     optional state preparation callable.
+            maxiter:        maximum optimizer calls. Used for progress bar when set.
+            output_level:   OutputLevel.COMPACT  — progress bar only (default).
+                            OutputLevel.VERBOSE  — progress bar + energy per call.
+                            OutputLevel.DEBUG    — verbose + gamma, beta values.
 
         Returns:
-            OptimizationResult with:
-                best_bitstring:  most frequently measured bitstring at optimum.
-                best_cost:       expectation value at optimal parameters.
-                counts:          measurement counts at optimal parameters.
-                energy_history:  expectation value at each optimizer call.
-                optimal_params:  optimal gamma and beta array, shape (2*p,).
+            OptimizationResult with best_bitstring, best_cost, counts,
+            energy_history, optimal_params.
 
         Raises:
             ValueError: if p <= 0, num_shots <= 0, or maxiter <= 0.
@@ -104,6 +91,9 @@ class QAOA(BaseAlgorithm):
         if maxiter is not None and maxiter <= 0:
             raise ValueError(f"maxiter must be positive, got {maxiter}.")
 
+        show_verbose = output_level != OutputLevel.COMPACT
+        show_debug = output_level == OutputLevel.DEBUG
+
         if state_prep is None:
             state_prep = self.problem.get_state_preparation
         if initial_params is None:
@@ -114,10 +104,11 @@ class QAOA(BaseAlgorithm):
         energy_history = []
 
         print(f"\n[QAOA — {self.problem.name}]")
-        maxiter_str = str(maxiter) if maxiter is not None else "until convergence"
-        print(
-            f"Layers: {p}  |  Params: {2 * p}  |  Shots: {num_shots}  |  Max calls: {maxiter_str}"
-        )
+        if show_verbose:
+            maxiter_str = str(maxiter) if maxiter is not None else "until convergence"
+            print(
+                f"Layers: {p}  |  Params: {2 * p}  |  Shots: {num_shots}  |  Max calls: {maxiter_str}"
+            )
 
         pbar = tqdm(
             total=maxiter,
@@ -127,6 +118,17 @@ class QAOA(BaseAlgorithm):
             if maxiter
             else "{l_bar}{bar}| {n} calls [{elapsed}, {rate_fmt}]",
         )
+
+        if show_debug:
+            circuit = self.build_circuit(
+                state_prep,
+                initial_params[:p],
+                initial_params[p:],
+                hamiltonian,
+                mixer,
+                p,
+            )
+            circuit.draw(output="mpl", filename="./img/circuit-qaoa.png", scale=0.2)
 
         def objective(params):
             gamma = params[:p]
@@ -139,13 +141,10 @@ class QAOA(BaseAlgorithm):
 
             pbar.set_postfix(energy=f"{energy:.4f}")
 
-            if verbose:
-                tqdm.write(
-                    f"  [Call {len(energy_history):4d}]  "
-                    f"energy={energy:.6f}  "
-                    f"gamma={np.round(gamma, 3)}  "
-                    f"beta={np.round(beta, 3)}"
-                )
+            if show_verbose:
+                tqdm.write(f"  [Call {len(energy_history):4d}]  energy={energy:.6f}")
+            if show_debug:
+                tqdm.write(f"    gamma={np.round(gamma, 3)}  beta={np.round(beta, 3)}")
 
             pbar.update(1)
             return energy
@@ -154,7 +153,6 @@ class QAOA(BaseAlgorithm):
         optimal_params = opt_result.x
         pbar.close()
 
-        # Final sampling at optimal parameters
         gamma = optimal_params[:p]
         beta = optimal_params[p:]
         final_circuit = self._build_qaoa_circuit(
@@ -177,21 +175,7 @@ class QAOA(BaseAlgorithm):
             optimal_params=optimal_params,
         )
 
-    def _build_qaoa_circuit(self, state_prep, gamma, beta, hamiltonian, mixer, p: int):
-        """
-        Builds the QAOA circuit for given gamma and beta parameters.
-
-        Args:
-            state_prep:  callable returning the initial state QCircuit.
-            gamma:       cost unitary parameters, shape (p,).
-            beta:        mixer unitary parameters, shape (p,).
-            hamiltonian: cost Hamiltonian as list of (coeff, pauli_str).
-            mixer:       mixer Hamiltonian as list of (coeff, pauli_str).
-            p:           number of QAOA layers.
-
-        Returns:
-            QCircuit implementing the full QAOA ansatz.
-        """
+    def _build_qaoa_circuit(self, state_prep, gamma, beta, hamiltonian, mixer, p):
         qc = state_prep()
         for layer in range(p):
             self._apply_cost_unitary(qc, hamiltonian, gamma[layer])
@@ -199,17 +183,6 @@ class QAOA(BaseAlgorithm):
         return qc
 
     def _apply_cost_unitary(self, qc, hamiltonian: list, gamma: float):
-        """
-        Applies the cost unitary exp(-i * gamma * H_cost) to the circuit.
-
-        Args:
-            qc:          QCircuit to append gates to.
-            hamiltonian: list of (coeff, pauli_str) tuples.
-            gamma:       rotation angle parameter.
-
-        Returns:
-            None. Modifies qc in place.
-        """
         from quantum_or_lib.primitives.phase import z_i
 
         for coeff, pauli_str in hamiltonian:
@@ -222,18 +195,21 @@ class QAOA(BaseAlgorithm):
                 z_i(qc, coeff, gamma, 1.0, z_qubits[0], z_qubits[1], z_qubits[2])
 
     def _apply_mixer_unitary(self, qc, mixer: list, beta: float):
-        """
-        Applies the mixer unitary exp(-i * beta * H_mixer) to the circuit.
-
-        Args:
-            qc:    QCircuit to append gates to.
-            mixer: list of (coeff, pauli_str) tuples.
-            beta:  rotation angle parameter.
-
-        Returns:
-            None. Modifies qc in place.
-        """
         for coeff, pauli_str in mixer:
             x_qubits = [i for i, p in enumerate(pauli_str) if p == "X"]
             for q in x_qubits:
                 qc.rx(2 * beta * coeff, q)
+
+    def build_circuit(self, params: np.ndarray, p: int, state_prep=None) -> QCircuit:
+        if state_prep is None:
+            state_prep = self.problem.get_state_preparation
+        gamma = params[:p]
+        beta = params[p:]
+        return self._build_qaoa_circuit(
+            state_prep,
+            gamma,
+            beta,
+            self.problem.get_cost_hamiltonian(),
+            self.problem.get_mixer_hamiltonian(),
+            p,
+        )

@@ -91,6 +91,6 @@ class QuantumOptimizationProblem(ABC):
             QCircuit preparing the initial quantum state.
         """
         qc = QCircuit(self.num_qubits, name="StatePrep")
-        for i in range(self.num_qubits):
+        for i in range(self.num_decision_qubits):
             qc.h(i)
         return qc

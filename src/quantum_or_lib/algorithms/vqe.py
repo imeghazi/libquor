@@ -3,28 +3,22 @@ quantum_or_lib/algorithms/vqe.py
 
 Variational Quantum Eigensolver (VQE).
 
-Minimises the expectation value ⟨ψ(θ)|H|ψ(θ)⟩ over a parameterised ansatz
-circuit ψ(θ) using a classical optimizer. The ground state energy corresponds
-to the optimal solution cost.
-
-The problem must implement VQEMixin.
-
-Reference: Peruzzo et al. (2014) — "A variational eigenvalue solver on a
-photonic chip"
+Reference: Peruzzo et al. (2014) — "A variational eigenvalue solver on a photonic chip"
 
 Usage:
 
     from quantum_or_lib.algorithms.vqe import VQE
     from quantum_or_lib.ansatz.ry_brickwork import ry_brickwork_ansatz
+    from quantum_or_lib.core.output import OutputLevel
     from scipy.optimize import minimize
 
     algorithm = VQE(
         problem=my_problem,
         runner=my_runner,
         ansatz=ry_brickwork_ansatz,
-        optimizer=lambda f, x0: minimize(f, x0, method='COBYLA'),
+        optimizer=lambda f, x0, maxiter=None: minimize(f, x0, method='COBYLA'),
     )
-    result = algorithm.run(p=3, num_shots=1024, verbose=True)
+    result = algorithm.run(p=3, num_shots=1024, output_level=OutputLevel.DEBUG)
 """
 
 import numpy as np
@@ -32,6 +26,8 @@ from tqdm import tqdm
 from quantum_or_lib.algorithms._base import BaseAlgorithm
 from quantum_or_lib.algorithms._result import OptimizationResult
 from quantum_or_lib.core.mixins.vqe import VQEMixin
+from quantum_or_lib.core.output import OutputLevel
+from quantum_or_lib.core.circuit import QCircuit
 
 
 class VQE(BaseAlgorithm):
@@ -46,12 +42,9 @@ class VQE(BaseAlgorithm):
         """
         Args:
             problem:   QuantumOptimizationProblem implementing VQEMixin.
-            runner:    runner providing execute(circuit, shots) -> counts
-                       and expectation_value(circuit, hamiltonian) -> float.
+            runner:    runner providing execute() and expectation_value().
             ansatz:    callable(qc, theta, num_qubits, p) -> None.
-                       Applies the parameterised ansatz in place.
-            optimizer: callable(objective_fn, initial_params) -> result.
-                       result.x must contain the optimal parameters.
+            optimizer: callable(objective_fn, initial_params, maxiter=None) -> result.
 
         Raises:
             TypeError: if problem does not implement VQEMixin.
@@ -72,33 +65,24 @@ class VQE(BaseAlgorithm):
         initial_params: np.ndarray = None,
         state_prep=None,
         maxiter: int = None,
-        verbose: bool = False,
+        output_level: OutputLevel = OutputLevel.COMPACT,
     ) -> OptimizationResult:
         """
         Runs VQE optimisation.
 
         Args:
             p:              number of ansatz layers.
-            num_shots:      number of measurement shots for final sampling.
-            initial_params: initial theta values, shape (num_qubits * p,).
-                            If None, uses problem.get_ansatz_parameters()
-                            or falls back to random uniform in [0, 2π].
-            state_prep:     optional callable returning a state preparation
-                            QCircuit. Defaults to problem.get_state_preparation().
-            maxiter:        maximum number of optimizer calls. If provided,
-                            passed to the optimizer and used for the progress bar.
-                            If None, the optimizer runs until convergence.
-            verbose:        if True, prints energy and parameters at each
-                            optimizer call.
-                            if False, only the progress bar is shown.
+            num_shots:      number of shots for final sampling.
+            initial_params: initial theta, shape (num_qubits * p,).
+            state_prep:     optional state preparation callable.
+            maxiter:        maximum optimizer calls. Used for progress bar when set.
+            output_level:   OutputLevel.COMPACT  — progress bar only (default).
+                            OutputLevel.VERBOSE  — progress bar + energy per call.
+                            OutputLevel.DEBUG    — verbose + theta values.
 
         Returns:
-            OptimizationResult with:
-                best_bitstring:  most frequently measured bitstring at optimum.
-                best_cost:       ground state energy estimate at optimal params.
-                counts:          measurement counts at optimal parameters.
-                energy_history:  expectation value at each optimizer call.
-                optimal_params:  final theta array, shape (num_qubits * p,).
+            OptimizationResult with best_bitstring, best_cost, counts,
+            energy_history, optimal_params.
 
         Raises:
             ValueError: if p <= 0, num_shots <= 0, or maxiter <= 0.
@@ -109,6 +93,9 @@ class VQE(BaseAlgorithm):
             raise ValueError(f"num_shots must be positive, got {num_shots}.")
         if maxiter is not None and maxiter <= 0:
             raise ValueError(f"maxiter must be positive, got {maxiter}.")
+
+        show_verbose = output_level != OutputLevel.COMPACT
+        show_debug = output_level == OutputLevel.DEBUG
 
         n = self.problem.num_qubits
 
@@ -124,10 +111,15 @@ class VQE(BaseAlgorithm):
         energy_history = []
 
         print(f"\n[VQE — {self.problem.name}]")
-        maxiter_str = str(maxiter) if maxiter is not None else "until convergence"
-        print(
-            f"Qubits: {n}  |  Layers: {p}  |  Params: {n * p}  |  Shots: {num_shots}  |  Max calls: {maxiter_str}"
-        )
+        if show_verbose:
+            maxiter_str = str(maxiter) if maxiter is not None else "until convergence"
+            print(
+                f"Qubits: {n}  |  Layers: {p}  |  Params: {n * p}  |  Shots: {num_shots}  |  Max calls: {maxiter_str}"
+            )
+
+        if show_debug:
+            circuit = self.build_circuit(state_prep, initial_params, n, p)
+            circuit.draw(output="mpl", filename="./img/circuit-vqe.png", scale=0.2)
 
         pbar = tqdm(
             total=maxiter,
@@ -145,12 +137,10 @@ class VQE(BaseAlgorithm):
 
             pbar.set_postfix(energy=f"{energy:.4f}")
 
-            if verbose:
-                tqdm.write(
-                    f"  [Call {len(energy_history):4d}]  "
-                    f"energy={energy:.6f}  "
-                    f"theta={np.round(theta, 3)}"
-                )
+            if show_verbose:
+                tqdm.write(f"  [Call {len(energy_history):4d}]  energy={energy:.6f}")
+            if show_debug:
+                tqdm.write(f"    theta={np.round(theta, 3)}")
 
             pbar.update(1)
             return energy
@@ -159,7 +149,6 @@ class VQE(BaseAlgorithm):
         optimal_params = opt_result.x
         pbar.close()
 
-        # Final sampling at optimal parameters
         final_circuit = self._build_circuit(state_prep, optimal_params, n, p)
         counts = self.runner.execute(final_circuit, num_shots)
         best_bitstring = max(counts, key=counts.get)
@@ -194,3 +183,8 @@ class VQE(BaseAlgorithm):
         qc = state_prep()
         self.ansatz(qc, theta, n, p)
         return qc
+
+    def build_circuit(self, theta: np.ndarray, p: int, state_prep=None) -> QCircuit:
+        if state_prep is None:
+            state_prep = self.problem.get_state_preparation
+        return self._build_circuit(state_prep, theta, self.problem.num_qubits, p)

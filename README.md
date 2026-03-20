@@ -37,8 +37,7 @@ quantum_or_lib/
 └── utils/              # Classical utilities
     ├── bits.py         # bitfield, complement
     ├── results.py      # counts processing
-    ├── graphs.py       # random graph generators
-    └── ...
+    ├── stats.py        # stats processing
 ```
 
 ---

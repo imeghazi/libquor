@@ -473,6 +473,68 @@ class QCircuit:
                 "for circuits requiring .controlled()."
             )
 
+    def draw(
+        self,
+        output: str = "text",
+        filename: str = None,
+        scale: float = 1.0,
+    ):
+        """
+        Draws or prints the circuit.
+
+        Args:
+            output:   output format.
+                    'text'  — ASCII diagram in terminal (default).
+                    'mpl'   — matplotlib figure (qiskit only).
+                    'latex' — LaTeX diagram saved to file (qiskit only).
+                    'html'  — HTML render (pytket only).
+            filename: path to save the output. Required for 'latex' and 'html'.
+                    For 'mpl', saves the figure if provided, shows it otherwise.
+            scale:    scaling factor for 'mpl' output (default 1.0).
+
+        Returns:
+            None. Prints to terminal or saves/shows a figure.
+
+        Raises:
+            ValueError: if the output format is not supported by the backend.
+        """
+        if self._backend == "qiskit":
+            if output == "text":
+                print(self._circuit.draw(output="text"))
+            elif output == "mpl":
+                fig = self._circuit.draw(output="mpl", scale=scale)
+                if filename:
+                    fig.savefig(filename, bbox_inches="tight", dpi=150)
+                else:
+                    import matplotlib.pyplot as plt
+
+                    plt.show()
+            elif output == "latex":
+                if not filename:
+                    raise ValueError("filename is required for latex output.")
+                self._circuit.draw(output="latex", filename=filename)
+            else:
+                raise ValueError(
+                    f"Unsupported output format '{output}' for qiskit backend. "
+                    f"Choose from: 'text', 'mpl', 'latex'."
+                )
+
+        elif self._backend == "pytket":
+            if output == "text":
+                for cmd in self._circuit.get_commands():
+                    print(cmd)
+            elif output == "html":
+                if not filename:
+                    raise ValueError("filename is required for html output.")
+                from pytket.circuit.display import render_circuit_as_html
+
+                render_circuit_as_html(self._circuit, filename)
+            else:
+                raise ValueError(
+                    f"Unsupported output format '{output}' for pytket backend. "
+                    f"Choose from: 'text', 'html'."
+                )
+
     # ------------------------------------------------------------------
     # Export / introspection
     # ------------------------------------------------------------------

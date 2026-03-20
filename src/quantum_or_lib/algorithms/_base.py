@@ -7,6 +7,8 @@ Not part of the public API.
 
 from abc import ABC, abstractmethod
 from quantum_or_lib.algorithms._result import OptimizationResult
+from quantum_or_lib.core.output import OutputLevel
+from quantum_or_lib.core.circuit import QCircuit
 
 
 class BaseAlgorithm(ABC):
@@ -36,18 +38,34 @@ class BaseAlgorithm(ABC):
                 )
 
     @abstractmethod
-    def run(self, *args, verbose: bool = False, **kwargs) -> OptimizationResult:
+    def run(
+        self, *args, output_level: OutputLevel = OutputLevel.COMPACT, **kwargs
+    ) -> OptimizationResult:
         """
         Runs the algorithm and returns a unified OptimizationResult.
 
         Args:
-            *args:          algorithm-specific positional arguments.
-            verbose:        if True, prints full iteration details.
-                            if False, only a progress bar is shown.
-            **kwargs:       algorithm-specific keyword arguments.
-
+            *args:        algorithm-specific positional arguments.
+            output_level: OutputLevel.COMPACT  — progress bar only (default).
+                          OutputLevel.VERBOSE  — progress bar + iteration details.
+                          OutputLevel.DEBUG    — everything including raw values.
+            **kwargs:     algorithm-specific keyword arguments.
         Returns:
             OptimizationResult with best_bitstring, best_cost, counts,
             energy_history, and optimal_params populated.
+        """
+        pass
+
+    @abstractmethod
+    def build_circuit(self, *args, **kwargs) -> QCircuit:
+        """
+        Builds and returns the algorithm circuit without executing it.
+        Useful for inspection, drawing, and debugging.
+
+        Args:
+            *args/**kwargs: algorithm-specific parameters (same as run()).
+
+        Returns:
+            QCircuit ready to draw, inspect, or pass to a runner manually.
         """
         pass
