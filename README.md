@@ -259,5 +259,5 @@ my-problem-repo/
 
 ## LICENSE
 
-This project is licensed under CeCILL-C. This license is fully compatible with GNU LGPL, but are adapted to French Law.
+This project is licensed under CeCILL-C. This license is fully compatible with GNU LGPL, but is adapted to French Law.
 For more details, see the `LICENSE`.
