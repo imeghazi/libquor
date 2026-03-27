@@ -64,7 +64,6 @@ class GroverMixin(ABC):
             all states satisfying the feasibility (and optionally cost) condition.
         """
         n = self.num_decision_qubits
-        print(self.backend)
         offset = 0
         decision_qubits = list(range(offset, offset + n))
         offset += n

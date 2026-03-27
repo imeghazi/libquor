@@ -27,6 +27,7 @@ Example:
 
 from abc import ABC, abstractmethod
 from quantum_or_lib.core.circuit import QCircuit
+from typing import Any, Dict
 
 
 class QuantumOptimizationProblem(ABC):
@@ -79,6 +80,45 @@ class QuantumOptimizationProblem(ABC):
         """
         pass
 
+    @abstractmethod
+    def solve_exactly(self) -> Dict[str, Any]:
+        """
+        Solves the problem using the most efficient exact classical algorithm
+        available for this specific problem (e.g., Held-Karp for TSP).
+
+        This serves as the classical ground truth to benchmark quantum algorithms.
+
+        Returns:
+            A dictionary containing the exact solution, the optimal cost,
+            and execution metrics.
+        """
+        pass
+
+    @abstractmethod
+    def draw_solution(self, solution: str):
+        """_summary_
+
+        Args:
+            solution (str): _description_
+        """
+        pass
+
+    @abstractmethod
+    def is_feasible(self, bitstring: str, threshold) -> bool:
+        """
+        Checks whether a bitstring encodes a valid vertex cover below threshold.
+
+        Args:
+            bitstring: string of '0'/'1'.
+            threshold: maximum allowed solution's cost.
+                       If None, only checks solution validity.
+
+        Returns:
+            True iff the solution doesn't violate any constraint and its cost is
+            < threshold.
+        """
+        pass
+
     def get_state_preparation(self) -> QCircuit:
         """
         Builds the initial state preparation circuit.
@@ -90,7 +130,7 @@ class QuantumOptimizationProblem(ABC):
         Returns:
             QCircuit preparing the initial quantum state.
         """
-        qc = QCircuit(self.num_qubits, name="StatePrep")
+        qc = QCircuit(self.num_decision_qubits, backend=self.backend, name="StatePrep")
         for i in range(self.num_decision_qubits):
             qc.h(i)
         return qc

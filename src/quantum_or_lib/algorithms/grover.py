@@ -110,7 +110,7 @@ class Grover(BaseAlgorithm):
         show_debug = output_level == OutputLevel.DEBUG
 
         if state_prep is None:
-            state_prep = self.problem.get_state_preparation
+            state_prep = self.problem.get_grover_state_preparation
 
         n = self.problem.num_decision_qubits
         inner_budget = math.floor(math.sqrt(2**n))
@@ -207,7 +207,7 @@ class Grover(BaseAlgorithm):
             optimal_params=None,
         )
 
-    def _build_grover_circuit(self, state_prep, threshold, k: int):
+    def _build_grover_circuit(self, state_prep, threshold, k: int) -> QCircuit:
         """
         Builds a Grover circuit: state prep followed by k oracle+diffuser rounds.
 
@@ -223,7 +223,7 @@ class Grover(BaseAlgorithm):
         decision_qubits = self.problem.num_decision_qubits
         ancillas = self.problem.get_ancillas()
 
-        qc = QCircuit(total_qubits)
+        qc = QCircuit(total_qubits, decision_qubits, backend=self.problem.backend)
         state_prep_circuit = state_prep()
         oracle = self.problem.get_grover_oracle(threshold=threshold)
 
