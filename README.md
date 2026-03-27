@@ -1,7 +1,7 @@
 # quantum-or-lib
+[![License: CeCILL-C](https://img.shields.io/badge/License-CeCILL--C-blue.svg)](https://cecill.info/licences/Licence_CeCILL-C_V1-en.html)
 
 A backend-agnostic Python library for modelling and solving Operations Research problems using quantum circuits.
-
 ---
 
 ## Architecture
@@ -255,3 +255,9 @@ my-problem-repo/
 ├── pyproject.toml      # depends on quantum-or-lib
 └── requirements.txt    # pinned environment snapshot
 ```
+
+
+## LICENSE
+
+This project is licensed under CeCILL-C. This license is fully compatible with GNU LGPL, but is adapted to French Law.
+For more details, see the `LICENSE`.
