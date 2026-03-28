@@ -1,0 +1,13 @@
+"""
+quantum_or_lib/benchmarking/
+
+Benchmark orchestration — runs algorithms across instances and stores raw data.
+
+Usage:
+    from quantum_or_lib.benchmarking import Benchmark, AlgorithmConfig, MetricsConfig
+"""
+
+from quantum_or_lib.benchmarking.benchmark import Benchmark
+from quantum_or_lib.benchmarking.config import AlgorithmConfig, MetricsConfig
+
+__all__ = ["Benchmark", "AlgorithmConfig", "MetricsConfig"]
