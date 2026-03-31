@@ -104,9 +104,26 @@ class QuantumOptimizationProblem(ABC):
         pass
 
     @abstractmethod
+    def cost(self, solution) -> float:
+        """
+        Computes the cost of a decoded solution.
+        The solution type depends on the problem — tour list for TSP,
+        node set for vertex cover, etc.
+        """
+        pass
+
+    @abstractmethod
+    def decode(self, bitstring: str):
+        """
+        Decodes a measurement bitstring into a solution object.
+        May depend on the encoding strategy.
+        """
+        pass
+
+    @abstractmethod
     def is_feasible(self, bitstring: str, threshold) -> bool:
         """
-        Checks whether a bitstring encodes a valid vertex cover below threshold.
+        Checks whether a bitstring encodes a valid solution of the problem below threshold.
 
         Args:
             bitstring: string of '0'/'1'.
@@ -134,3 +151,41 @@ class QuantumOptimizationProblem(ABC):
         for i in range(self.num_decision_qubits):
             qc.h(i)
         return qc
+
+    @classmethod
+    def generate_instance(cls, *args, **kwargs) -> "QuantumOptimizationProblem":
+        """
+        Generates a random problem instance.
+        Override in problem classes that support random generation.
+
+        Raises:
+            NotImplementedError: if the problem does not support generation.
+        """
+        raise NotImplementedError(
+            f"{cls.__name__} does not support generate_instance()."
+        )
+
+    @classmethod
+    def from_file(cls, filepath: str, **kwargs) -> "QuantumOptimizationProblem":
+        """
+        Loads a problem instance from file.
+        Override in problem classes that support standard file formats.
+
+        Raises:
+            NotImplementedError: if the problem does not support file loading.
+        """
+        raise NotImplementedError(f"{cls.__name__} does not support from_file().")
+
+    @classmethod
+    def from_directory(cls, dirpath: str, **kwargs) -> list:
+        import os
+
+        instances = []
+        for f in sorted(os.listdir(dirpath)):
+            path = os.path.join(dirpath, f)
+            if os.path.isfile(path):
+                try:
+                    instances.append(cls.from_file(path, **kwargs))
+                except Exception:
+                    pass
+        return instances

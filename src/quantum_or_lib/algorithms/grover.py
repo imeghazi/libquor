@@ -46,13 +46,11 @@ class Grover(BaseAlgorithm):
     solution is measured.
     """
 
-    def __init__(self, problem, runner, cost_fn, feasibility_fn):
+    def __init__(self, problem, runner, feasibility_fn):
         """
         Args:
             problem:        QuantumOptimizationProblem implementing GroverMixin.
             runner:         runner providing execute(circuit, shots) -> counts.
-            cost_fn:        callable(bitstring: str) -> float.
-                            Returns the cost of a measurement outcome classically.
             feasibility_fn: callable(bitstring: str, threshold: float) -> bool.
                             Returns True if the bitstring is a valid solution
                             strictly below the given threshold.
@@ -66,7 +64,6 @@ class Grover(BaseAlgorithm):
                 f"(get_grover_oracle). Got {type(problem).__name__}."
             )
         super().__init__(problem, runner)
-        self.cost_fn = cost_fn
         self.feasibility_fn = feasibility_fn
 
     def run(
@@ -165,7 +162,7 @@ class Grover(BaseAlgorithm):
                     )
 
                 if self.feasibility_fn(candidate, threshold):
-                    cost = self.cost_fn(candidate)
+                    cost = self.problem.cost(self.problem.decode(candidate))
                     best = candidate
                     best_cost = cost
                     best_counts = counts

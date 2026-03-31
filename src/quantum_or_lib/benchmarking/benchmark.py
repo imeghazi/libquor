@@ -136,6 +136,12 @@ class Benchmark:
         elif problems is not None:
             self._instances = problems
         else:
+            try:
+                problem_factory()
+            except NotImplementedError:
+                raise TypeError(
+                    f"{problem.__class__.__name__} does not support generate_instance()."
+                )
             params = instance_params or [{"seed": i} for i in range(n_instances)]
             self._instances = [problem_factory(**p) for p in params]
 

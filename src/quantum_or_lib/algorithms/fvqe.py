@@ -47,13 +47,12 @@ class FVQE(BaseAlgorithm):
         ansatz(qc: QCircuit, theta: np.ndarray, num_qubits: int, p: int) -> None
     """
 
-    def __init__(self, problem, runner, ansatz, cost_fn, decode_fn=None):
+    def __init__(self, problem, runner, ansatz, decode_fn=None):
         """
         Args:
             problem:   QuantumOptimizationProblem implementing FVQEMixin.
             runner:    runner providing execute(circuit, shots) -> counts.
             ansatz:    callable(qc, theta, num_qubits, p) -> None.
-            cost_fn:   callable(solution) -> float.
             decode_fn: optional callable(bitstring: str) -> any.
                        If None, raw bitstring is passed to cost_fn.
 
@@ -67,7 +66,6 @@ class FVQE(BaseAlgorithm):
             )
         super().__init__(problem, runner)
         self.ansatz = ansatz
-        self.cost_fn = cost_fn
         self.decode_fn = decode_fn if decode_fn is not None else (lambda x: x)
 
     def run(
@@ -133,7 +131,7 @@ class FVQE(BaseAlgorithm):
             )
 
         if show_debug:
-            circuit = self.build_circuit(state_prep, initial_params, n, p)
+            circuit = self.build_circuit(initial_params, p, state_prep)
             circuit.draw(output="mpl", filename="./img/circuit-fvqe.png", scale=0.2)
 
         with tqdm(
@@ -153,7 +151,7 @@ class FVQE(BaseAlgorithm):
                 filtered_F = 0.0
                 for bitstring, occur in counts.items():
                     prob = occur / num_shots
-                    cost = self.cost_fn(self.decode_fn(bitstring))
+                    cost = self.problem.cost(self.problem.decode(bitstring))
                     avg_cost += prob * cost
                     filtered_F += occur * (cost ** (-tau))
                 filtered_F /= num_shots
@@ -176,7 +174,8 @@ class FVQE(BaseAlgorithm):
                     )
                     F_plus = (
                         sum(
-                            occur * (self.cost_fn(self.decode_fn(b)) ** (-tau))
+                            occur
+                            * (self.problem.cost(self.problem.decode(b)) ** (-tau))
                             for b, occur in counts_plus.items()
                         )
                         / num_shots
@@ -189,7 +188,11 @@ class FVQE(BaseAlgorithm):
                     )
                     F_minus = (
                         sum(
-                            occur * (self.cost_fn(self.decode_fn(b)) ** (-tau))
+                            occur
+                            * (
+                                self.problem.cost(self.problem.decode(bitstring))
+                                ** (-tau)
+                            )
                             for b, occur in counts_minus.items()
                         )
                         / num_shots
@@ -200,8 +203,11 @@ class FVQE(BaseAlgorithm):
                     theta[i] = prev_theta[i] - lr * grad
 
                 # Step 3: progress output
-                best_this = min(counts, key=lambda b: self.cost_fn(self.decode_fn(b)))
-                best_cost_this = self.cost_fn(self.decode_fn(best_this))
+                best_this = min(
+                    counts,
+                    key=lambda b: self.problem.cost(self.problem.decode(bitstring)),
+                )
+                best_cost_this = self.problem.cost(self.problem.decode(best_this))
 
                 pbar.set_postfix(avg=f"{avg_cost:.3f}", best=f"{best_cost_this:.3f}")
 
@@ -224,9 +230,9 @@ class FVQE(BaseAlgorithm):
         final_qc = self._build_circuit(state_prep, theta, n, p)
         final_counts = self.runner.execute(final_qc, num_shots)
         best_bitstring = min(
-            final_counts, key=lambda b: self.cost_fn(self.decode_fn(b))
+            final_counts, key=lambda b: self.problem.cost(self.problem.decode(b))
         )
-        best_cost = self.cost_fn(self.decode_fn(best_bitstring))
+        best_cost = self.problem.cost(self.problem.decode(best_bitstring))
 
         print(f"\n{'─' * 50}")
         print(f"  Best: {best_bitstring}  |  Cost: {best_cost:.4f}")
@@ -254,8 +260,14 @@ class FVQE(BaseAlgorithm):
         Returns:
             QCircuit with state preparation and ansatz applied.
         """
+        decision_qubits = self.problem.num_decision_qubits
+
         qc = state_prep()
         self.ansatz(qc, theta, n, p)
+        qc.measure(
+            list(range(decision_qubits)),
+            list(range(decision_qubits)),
+        )
         return qc
 
     def build_circuit(self, theta: np.ndarray, p: int, state_prep=None) -> QCircuit:
