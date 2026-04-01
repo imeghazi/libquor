@@ -47,7 +47,7 @@ class FVQE(BaseAlgorithm):
         ansatz(qc: QCircuit, theta: np.ndarray, num_qubits: int, p: int) -> None
     """
 
-    def __init__(self, problem, runner, ansatz, decode_fn=None):
+    def __init__(self, problem, runner, ansatz):
         """
         Args:
             problem:   QuantumOptimizationProblem implementing FVQEMixin.
@@ -66,7 +66,6 @@ class FVQE(BaseAlgorithm):
             )
         super().__init__(problem, runner)
         self.ansatz = ansatz
-        self.decode_fn = decode_fn if decode_fn is not None else (lambda x: x)
 
     def run(
         self,
@@ -88,7 +87,8 @@ class FVQE(BaseAlgorithm):
             initial_params: initial theta, shape (num_qubits * p,).
             tau:            filter exponent. If None, uses problem.get_filter_order().
             state_prep:     optional state preparation callable.
-            output_level:   OutputLevel.COMPACT  — progress bar only (default).
+            output_level:   OutputLevel.SILENT   — completely silent (for benchmarks).
+                            OutputLevel.COMPACT  — progress bar only (default).
                             OutputLevel.VERBOSE  — progress bar + per-iteration details.
                             OutputLevel.DEBUG    — verbose + F values, lr, raw counts.
 
@@ -106,7 +106,9 @@ class FVQE(BaseAlgorithm):
         if num_shots <= 0:
             raise ValueError(f"num_shots must be positive, got {num_shots}.")
 
-        show_verbose = output_level != OutputLevel.COMPACT
+        # Correction de la logique des booléens d'affichage
+        show_silent = output_level == OutputLevel.SILENT
+        show_verbose = output_level in (OutputLevel.VERBOSE, OutputLevel.DEBUG)
         show_debug = output_level == OutputLevel.DEBUG
 
         if tau is None:
@@ -118,19 +120,24 @@ class FVQE(BaseAlgorithm):
 
         if initial_params is None:
             hints = self.problem.get_ansatz_parameters()
-            theta = hints.get("initial_params", np.random.uniform(0, 2 * np.pi, n * p))
+            theta = hints.get(
+                "initial_params", np.random.uniform(0, 2 * math.pi, n * p)
+            )
         else:
             theta = np.copy(initial_params)
 
         energy_history = []
 
-        print(f"\n[FVQE — {self.problem.name}]")
-        if show_verbose:
+        if not show_silent:
+            print(f"\n[FVQE — {self.problem.name}]")
+
+        if show_verbose and not show_silent:
             print(
                 f"Qubits: {n}  |  Layers: {p}  |  Params: {len(theta)}  |  tau: {tau}  |  Iterations: {num_iterations}"
             )
+            print(f"Initial parameters : {initial_params}")
 
-        if show_debug:
+        if show_debug and not show_silent:
             circuit = self.build_circuit(initial_params, p, state_prep)
             circuit.draw(output="mpl", filename="./img/circuit-fvqe.png", scale=0.2)
 
@@ -139,6 +146,7 @@ class FVQE(BaseAlgorithm):
             desc="  Optimising",
             unit="iter",
             bar_format="{l_bar}{bar}| {n}/{total} [{elapsed}<{remaining}, {rate_fmt}]",
+            disable=show_silent,
         ) as pbar:
             for iteration in range(num_iterations):
                 prev_theta = np.copy(theta)
@@ -160,7 +168,8 @@ class FVQE(BaseAlgorithm):
                 denom = 4 * math.sqrt(filtered_F**2)
 
                 if denom == 0:
-                    tqdm.write("  Warning: zero denominator — skipping update.")
+                    if not show_silent:
+                        tqdm.write("  Warning: zero denominator — skipping update.")
                     pbar.update(1)
                     continue
 
@@ -190,7 +199,9 @@ class FVQE(BaseAlgorithm):
                         sum(
                             occur
                             * (
-                                self.problem.cost(self.problem.decode(bitstring))
+                                self.problem.cost(
+                                    self.problem.decode(b)
+                                )  # Correction : 'b' au lieu de 'bitstring'
                                 ** (-tau)
                             )
                             for b, occur in counts_minus.items()
@@ -202,10 +213,9 @@ class FVQE(BaseAlgorithm):
                     grad = -((F_plus - F_minus) / denom)
                     theta[i] = prev_theta[i] - lr * grad
 
-                # Step 3: progress output
                 best_this = min(
                     counts,
-                    key=lambda b: self.problem.cost(self.problem.decode(bitstring)),
+                    key=lambda b: self.problem.cost(self.problem.decode(b)),
                 )
                 best_cost_this = self.problem.cost(self.problem.decode(best_this))
 
@@ -226,7 +236,6 @@ class FVQE(BaseAlgorithm):
 
                 pbar.update(1)
 
-        # Final sampling
         final_qc = self._build_circuit(state_prep, theta, n, p)
         final_counts = self.runner.execute(final_qc, num_shots)
         best_bitstring = min(
@@ -234,10 +243,11 @@ class FVQE(BaseAlgorithm):
         )
         best_cost = self.problem.cost(self.problem.decode(best_bitstring))
 
-        print(f"\n{'─' * 50}")
-        print(f"  Best: {best_bitstring}  |  Cost: {best_cost:.4f}")
-        print(f"  Final avg cost: {energy_history[-1]:.4f}")
-        print(f"{'─' * 50}\n")
+        if not show_silent:
+            print(f"\n{'─' * 50}")
+            print(f"  Best: {best_bitstring}  |  Cost: {best_cost:.4f}")
+            print(f"  Final avg cost: {energy_history[-1]:.4f}")
+            print(f"{'─' * 50}\n")
 
         return OptimizationResult(
             best_bitstring=best_bitstring,

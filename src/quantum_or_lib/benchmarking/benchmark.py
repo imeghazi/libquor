@@ -38,6 +38,7 @@ Usage:
 
 import os
 import time
+import json
 import hashlib
 from datetime import datetime
 from typing import Optional, Callable
@@ -137,12 +138,12 @@ class Benchmark:
             self._instances = problems
         else:
             try:
-                problem_factory()
+                params = instance_params or [{"seed": i} for i in range(n_instances)]
+                problem_factory(**params[0])
             except NotImplementedError:
                 raise TypeError(
                     f"{problem.__class__.__name__} does not support generate_instance()."
                 )
-            params = instance_params or [{"seed": i} for i in range(n_instances)]
             self._instances = [problem_factory(**p) for p in params]
 
         # Output file paths
@@ -151,6 +152,7 @@ class Benchmark:
         prefix = f"{experiment_name}_" if experiment_name else ""
         self._parquet_path = os.path.join(output_dir, f"{prefix}runs_{ts}.parquet")
         self._csv_path = os.path.join(output_dir, f"{prefix}runs_{ts}.csv")
+        self._jsonl_path = os.path.join(output_dir, f"{prefix}runs_{ts}.jsonl")
 
         self._run_id = 0
         self._all_records: list[dict] = []
@@ -199,6 +201,8 @@ class Benchmark:
             # ILP ground truth — run once per instance
             if self.include_ilp and self.metrics.optimal_cost:
                 optimal_cost = self._run_ilp(instance, show_verbose)
+            elif self.metrics.optimal_cost:
+                optimal_cost = instance.cost(instance.solve_exactly())
 
             # Run each algorithm
             for algo_config in self.algorithms:
@@ -223,7 +227,7 @@ class Benchmark:
                         show_debug=show_debug,
                     )
                     self._all_records.append(record)
-                    self._write_parquet_live(record)
+                    self._write_live_backup(record)
                     run_bar.set_postfix(best=f"{record['best_cost']:.4f}")
 
                     if show_verbose:
@@ -236,7 +240,10 @@ class Benchmark:
         # Final CSV export
         df = records_to_dataframe(self._all_records)
         self._write_csv(df)
+        df.write_parquet(self._parquet_path)
 
+        if os.path.exists(self._jsonl_path):
+            os.remove(self._jsonl_path)
         print(f"\n{'=' * 60}")
         print("  Benchmark complete.")
         print(f"  Total runs : {len(self._all_records)}")
@@ -297,7 +304,7 @@ class Benchmark:
         start = time.time()
         result = algorithm.run(
             **algo_config.run_kwargs,
-            output_level=OutputLevel.COMPACT,  # suppress per-run output inside benchmark
+            output_level=OutputLevel.SILENT,
         )
         elapsed = time.time() - start
 
@@ -406,20 +413,12 @@ class Benchmark:
         key = f"{instance.name}_{instance.num_qubits}_{instance.num_decision_qubits}"
         return hashlib.md5(key.encode()).hexdigest()[:8]
 
-    def _write_parquet_live(self, record: dict):
-        """
-        Appends a single record to the Parquet file immediately after each run.
-        Creates the file on first write, appends thereafter.
+    def _write_live_backup(self, record: dict):
+        """Écrit une ligne sur le disque dur instantanément, sans lire le reste."""
+        backup_path = self._parquet_path.replace(".parquet", ".jsonl")
 
-        Args:
-            record: run record dict.
-        """
-        df_row = records_to_dataframe([record])
-        if os.path.exists(self._parquet_path):
-            existing = pl.read_parquet(self._parquet_path)
-            pl.concat([existing, df_row]).write_parquet(self._parquet_path)
-        else:
-            df_row.write_parquet(self._parquet_path)
+        with open(backup_path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(record) + "\n")
 
     def _write_csv(self, df: pl.DataFrame):
         """
@@ -429,11 +428,18 @@ class Benchmark:
         Args:
             df: full run DataFrame.
         """
+
         csv_df = df.with_columns(
             [
-                pl.col("energy_history").cast(pl.Utf8),
-                pl.col("best_cost_history").cast(pl.Utf8),
-                pl.col("optimal_params").cast(pl.Utf8),
+                pl.col("energy_history")
+                .list.eval(pl.element().cast(pl.String))
+                .list.join(", "),
+                pl.col("best_cost_history")
+                .list.eval(pl.element().cast(pl.String))
+                .list.join(", "),
+                pl.col("optimal_params")
+                .list.eval(pl.element().cast(pl.String))
+                .list.join(", "),
             ]
         )
         csv_df.write_csv(self._csv_path)
