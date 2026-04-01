@@ -283,8 +283,14 @@ class Benchmark:
         runner = algo_config.runner or self.runner
 
         # Instantiate algorithm
+
+        problem = (
+            algo_config.problem_wrapper(instance)
+            if algo_config.problem_wrapper is not None
+            else instance
+        )
         algorithm = algo_config.cls(
-            problem=instance,
+            problem=problem,
             runner=runner,
             **algo_config.init_kwargs,
         )
@@ -322,8 +328,8 @@ class Benchmark:
         return build_record(
             run_id=self._run_id,
             algorithm=algo_config.name,
-            problem_name=instance.name,
-            problem_size=instance.num_decision_qubits,
+            problem_name=problem.name,
+            problem_size=problem.num_decision_qubits,
             instance_id=instance_id,
             run_index=run_index,
             best_cost=result.best_cost,
@@ -399,7 +405,7 @@ class Benchmark:
     def _get_instance_id(self, instance) -> str:
         """
         Returns a string identifier for a problem instance.
-        Uses filename if available, otherwise hashes key attributes.
+        Uses filename if available, otherwise size and seed for randomly generated.
 
         Args:
             instance: problem instance.
@@ -408,10 +414,9 @@ class Benchmark:
             Short string identifier.
         """
         if hasattr(instance, "_source_file"):
-            return os.path.basename(instance._source_file)
-        # Hash key attributes for generated instances
-        key = f"{instance.name}_{instance.num_qubits}_{instance.num_decision_qubits}"
-        return hashlib.md5(key.encode()).hexdigest()[:8]
+            return instance._source_file
+        else:
+            return instance._source_id
 
     def _write_live_backup(self, record: dict):
         """Écrit une ligne sur le disque dur instantanément, sans lire le reste."""

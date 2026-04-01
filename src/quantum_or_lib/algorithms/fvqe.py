@@ -135,10 +135,10 @@ class FVQE(BaseAlgorithm):
             print(
                 f"Qubits: {n}  |  Layers: {p}  |  Params: {len(theta)}  |  tau: {tau}  |  Iterations: {num_iterations}"
             )
-            print(f"Initial parameters : {initial_params}")
+            print(f"Initial parameters : {theta}")
 
         if show_debug and not show_silent:
-            circuit = self.build_circuit(initial_params, p, state_prep)
+            circuit = self.build_circuit(theta, p, state_prep)
             circuit.draw(output="mpl", filename="./img/circuit-fvqe.png", scale=0.2)
 
         with tqdm(

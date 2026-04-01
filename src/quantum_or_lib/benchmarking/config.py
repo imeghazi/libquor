@@ -5,7 +5,7 @@ Configuration dataclasses for the Benchmark class.
 """
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Optional, Callable
 
 
 @dataclass
@@ -56,6 +56,9 @@ class AlgorithmConfig:
     init_kwargs: dict = field(default_factory=dict)
     run_kwargs: dict = field(default_factory=dict)
     runner: Any = None  # optional per-algorithm runner override
+    problem_wrapper: Optional[Callable] = None
+    # callable(raw_instance) -> QuantumOptimizationProblem
+    # if None, uses the benchmark's problem directly
 
     def __post_init__(self):
         if not self.name:
