@@ -6,6 +6,10 @@ Shared result container returned by all algorithm run() calls.
 
 from dataclasses import dataclass, field
 import numpy as np
+import json
+import os
+import csv
+from datetime import datetime
 
 
 @dataclass
@@ -49,3 +53,32 @@ class OptimizationResult:
             f"  {params}\n"
             f")"
         )
+
+    # Dans votre classe OptimizationResult (dans la lib)
+    def to_csv(self, filepath: str, metadata: dict = None):
+        """
+        Export results as CSV.
+        """
+        row_data = metadata.copy() if metadata else {}
+
+        now = datetime.now()
+        row_data["date"] = now.strftime("%Y-%m-%d")
+        row_data["time"] = now.strftime("%H:%M:%S")
+        row_data["timestamp"] = now.timestamp()
+
+        row_data["best_bitstring"] = self.best_bitstring
+        row_data["best_cost"] = float(self.best_cost)
+        row_data["counts"] = json.dumps(self.counts)
+        row_data["energy_history"] = json.dumps(self.energy_history)
+
+        if self.optimal_params is not None:
+            row_data["optimal_params"] = json.dumps(self.optimal_params.tolist())
+        else:
+            row_data["optimal_params"] = json.dumps(None)
+
+        file_exists = os.path.isfile(filepath)
+        with open(filepath, mode="a", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=row_data.keys())
+            if not file_exists:
+                writer.writeheader()
+            writer.writerow(row_data)
