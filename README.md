@@ -1,8 +1,8 @@
 # quantum-or-lib
+
 [![License: CeCILL-C](https://img.shields.io/badge/License-CeCILL--C-blue.svg)](https://cecill.info/licences/Licence_CeCILL-C_V1-en.html)
 
-A backend-agnostic Python library for modelling and solving Operations Research problems using quantum circuits.
----
+## A backend-agnostic Python library for modelling and solving Operations Research problems using quantum circuits.
 
 ## Architecture
 
@@ -15,6 +15,7 @@ quantum_or_lib/
 ├── primitives/         # Low-level gate operations
 │   ├── encodings.py    # Classical → quantum register encoding
 │   └── phase.py        # Phase rotation primitives (QAOA cost operator)
+├── benchmarking/       # Large-scale execution and experiment configuration
 ├── arithmetic/         # Quantum arithmetic operations
 │   ├── adders.py       # Ripple-carry adder (add, cadd)
 │   ├── subtractors.py  # Subtractor (subs, csubs)
@@ -182,6 +183,57 @@ result.optimal_params   # np.ndarray | None — final parameters (None for Grove
 
 ---
 
+Benchmarking and Statistics
+
+The library includes a robust, Polars-backed benchmarking framework (quantum_or_lib.benchmarking) to evaluate multiple algorithms or encodings simultaneously against the same exact problem instances. Classical solvers (like PuLP via classical_solvers.pulp_solver) can also be included to provide ground-truth baseline costs.
+Python
+
+```python
+from quantum_or_lib.benchmarking import Benchmark
+from quantum_or_lib.benchmarking.config import AlgorithmConfig, MetricsConfig
+from quantum_or_lib.stats import BenchmarkStats
+
+# 1. Define the benchmark orchestration
+benchmark = Benchmark(
+    # problem_factory generates the instance once per seed to ensure fair comparison
+    problem_factory=lambda seed: MyProblem.generate_instance(seed=seed),
+    algorithms=[
+        AlgorithmConfig(
+            cls=FVQE,
+            name="FVQE-ApproachA",
+            problem_wrapper=lambda p: p.with_encoding("A"),
+            init_kwargs=dict(ansatz=my_ansatz_a),
+            run_kwargs=dict(p=1, num_iterations=100, num_shots=1024),
+        ),
+        AlgorithmConfig(
+            cls=FVQE,
+            name="FVQE-ApproachB",
+            problem_wrapper=lambda p: p.with_encoding("B"),
+            init_kwargs=dict(ansatz=my_ansatz_b),
+            run_kwargs=dict(p=1, num_iterations=100, num_shots=1024),
+        ),
+    ],
+    runner=runner,
+    instance_params=[{"seed": i} for i in range(10)], # Run across 10 random seeds
+    n_runs_per_instance=5,                            # Run 5 times per seed
+    include_ilp=True,                                 # Solve exact using classical_solvers
+    metrics=MetricsConfig(energy_history=True, best_cost_history=True, optimal_cost=True)
+)
+
+# 2. Execute the benchmark (returns a unified Polars DataFrame)
+df = benchmark.run()
+
+# 3. Compute and export statistics
+stats = BenchmarkStats(df)
+stats.compute_all(threshold=0.95)
+stats.summary()
+
+# Export aggregated metrics to CSV
+stats.to_csv("results/stats.csv", aggregated=True)
+```
+
+---
+
 ## Using arithmetic and constraints
 
 All arithmetic operations follow the same pattern — `apply_*` modifies an existing circuit in place, factory functions return a standalone subcircuit:
@@ -245,17 +297,6 @@ class MyRunner(BaseRunner):
 ```
 
 ---
-
-## Example problem repo structure
-
-```
-my-problem-repo/
-├── problem.py          # MyProblem(QuantumOptimizationProblem, GroverMixin, ...)
-├── main.py             # argparse entry point
-├── pyproject.toml      # depends on quantum-or-lib
-└── requirements.txt    # pinned environment snapshot
-```
-
 
 ## LICENSE
 
