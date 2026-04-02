@@ -9,29 +9,28 @@ description = "Quantum Operations Research Library"
 requires-python = ">=3.10"
 dependencies = [
     "numpy",
+    "scipy",
     "tqdm",
     "pytket",
-    "pytket-qiskit",
-    "qiskit",
-    "qiskit-aer",
-    "scipy",
-    "pylatexenc",
 ]
 
 [project.optional-dependencies]
+qiskit = [
+    "qiskit",
+    "qiskit-aer",
+    "pytket-qiskit",
+]
 ibm = [
+    "qiskit",
+    "qiskit-aer",
+    "pytket-qiskit",
     "qiskit-ibm-runtime",
 ]
-matcha = [
-    "qmatchatea",
-    "qtealeaves",
-]
+matcha = ["qmatchatea", "qtealeaves", "qiskit", "pytket-qiskit"]
 visualization = [
     "matplotlib",
     "networkx",
     "seaborn",
+    "pylatexenc",
 ]
-dev = [
-    "pytest",
-    "ruff",
-]
+all = ["quantum-or-lib[qiskit,matcha,ibm,visualization]"]

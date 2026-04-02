@@ -56,7 +56,19 @@ class AerRunner(BaseRunner):
                                   measurement counts instead of StatevectorEstimator.
                                   Set this to True when using MPS or qasm methods.
             seed:                 optional random seed for reproducibility.
+
+        Raises:
+            ImportError: if qmatchatea is not installed.
         """
+
+        try:
+            from qiskit_aer import AerSimulator
+        except ImportError:
+            raise ImportError(
+                "qiskit-aer is required for AerRunner. "
+                "Install it with: pip install .[qiskit]"
+            )
+
         self.method = method
         self.use_shots_for_expval = use_shots_for_expval
         self.seed = seed
