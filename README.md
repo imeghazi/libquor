@@ -64,7 +64,7 @@ qc.rz(1.57, 2)
 
 ```bash
 # Development (editable install from source)
-pip install -e https://gite.lirmm.fr/quantum/quantum-or-lib
+pip install -e git+https://gite.lirmm.fr/quantum/quantum-or-lib
 ```
 
 ---
