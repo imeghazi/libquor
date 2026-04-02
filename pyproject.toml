@@ -1,6 +1,6 @@
 [build-system]
-requires = ["setuptools>=61.0"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling"]
+build-backend = "hatchling.build"
 
 [project]
 name = "quantum-or-lib"
@@ -16,8 +16,6 @@ dependencies = [
     "qiskit-aer",
     "scipy",
     "pylatexenc",
-    "json",
-    "csv",
 ]
 
 [project.optional-dependencies]
