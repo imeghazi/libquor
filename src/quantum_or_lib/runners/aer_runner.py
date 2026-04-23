@@ -123,7 +123,14 @@ class AerRunner(BaseRunner):
 
         from qiskit import transpile
 
-        qiskit_circuit = circuit.native()
+        if circuit._backend == "pytket":
+            from pytket.extensions.qiskit import tk_to_qiskit
+            qiskit_circuit = tk_to_qiskit(circuit.native())
+        elif circuit._backend == "qiskit":
+            qiskit_circuit = circuit.native()
+        else:
+            raise ValueError(f"Unsupported backend: {circuit._backend}")
+
         transpiled = transpile(qiskit_circuit, self._backend)
         job = self._backend.run(transpiled, shots=shots)
         result = job.result()
