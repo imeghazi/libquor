@@ -64,7 +64,15 @@ class IBMRunner(BaseRunner):
         Raises:
             ValueError: if neither token nor service is provided and no
                         saved credentials exist.
+            ImportError: if qmatchatea is not installed.
         """
+        try:
+            from qiskit_ibm_runtime import QiskitRuntimeService
+        except ImportError:
+            raise ImportError(
+                "qiskit-ibm is required for IbmRunner. "
+                "Install it with: pip install .[ibm]"
+            )
         self.resilience_level = resilience_level
         self._service = self._init_service(token, instance, service)
         self._backend = self._init_backend(backend_name)

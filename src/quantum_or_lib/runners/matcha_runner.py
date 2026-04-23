@@ -30,6 +30,10 @@ from quantum_or_lib.runners._base import BaseRunner
 from quantum_or_lib.runners._hamiltonian import expectation_from_counts
 from quantum_or_lib.core.circuit import QCircuit
 
+import logging
+
+logging.getLogger("qtealeaves").setLevel(logging.ERROR)
+
 
 class MatchaRunner(BaseRunner):
     """
@@ -70,7 +74,7 @@ class MatchaRunner(BaseRunner):
         except ImportError:
             raise ImportError(
                 "qmatchatea is required for MatchaRunner. "
-                "Install it with: pip install qmatchatea"
+                "Install it with: pip install .[matcha]"
             )
 
         self.ansatz = ansatz
@@ -111,20 +115,26 @@ class MatchaRunner(BaseRunner):
             ValueError: if the circuit backend is not 'qiskit'.
         """
         import qmatchatea as qtea
+        import qtealeaves.observables as obs
 
-        qiskit_circuit = circuit.native()
+        if circuit._backend == "pytket":
+            from pytket.extensions.qiskit import tk_to_qiskit
+            qiskit_circuit = tk_to_qiskit(circuit.native())
+        elif circuit._backend == "qiskit":
+            qiskit_circuit = circuit.native()
+        else:
+            raise ValueError(f"Unsupported QCircuit backend: {circuit._backend}")
 
-        result = qtea.run_circuit(
+        observables = obs.TNObservables()
+        observables += obs.TNObsProjective(num_shots=shots)
+
+        result = qtea.run_simulation(
             qiskit_circuit,
             convergence_parameters=self._conv_params,
-            ansatz=self.ansatz,
-            device=self.device,
-            num_shots=shots,
+            observables=observables,
         )
 
-        # qmatchatea returns a results object with counts accessible as dict
-        counts = result.counts if hasattr(result, "counts") else result.get_counts()
-        return counts
+        return result.measures
 
     def execute(self, circuit: QCircuit, shots: int) -> dict:
         """
@@ -132,7 +142,7 @@ class MatchaRunner(BaseRunner):
 
         Args:
             circuit: QCircuit to execute. Must contain measurements.
-                     Must have been created with backend='qiskit'.
+                     Must have been created with backend='pytket' or backend='qiskit'.
             shots:   number of shots.
 
         Returns:
@@ -140,7 +150,6 @@ class MatchaRunner(BaseRunner):
 
         Raises:
             ValueError: if shots <= 0.
-            ValueError: if circuit was not created with qiskit backend.
         """
         if shots <= 0:
             raise ValueError(f"shots must be positive, got {shots}.")

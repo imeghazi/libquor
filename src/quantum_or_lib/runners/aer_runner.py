@@ -56,7 +56,19 @@ class AerRunner(BaseRunner):
                                   measurement counts instead of StatevectorEstimator.
                                   Set this to True when using MPS or qasm methods.
             seed:                 optional random seed for reproducibility.
+
+        Raises:
+            ImportError: if qmatchatea is not installed.
         """
+
+        try:
+            from qiskit_aer import AerSimulator
+        except ImportError:
+            raise ImportError(
+                "qiskit-aer is required for AerRunner. "
+                "Install it with: pip install .[qiskit]"
+            )
+
         self.method = method
         self.use_shots_for_expval = use_shots_for_expval
         self.seed = seed
@@ -111,7 +123,14 @@ class AerRunner(BaseRunner):
 
         from qiskit import transpile
 
-        qiskit_circuit = circuit.native()
+        if circuit._backend == "pytket":
+            from pytket.extensions.qiskit import tk_to_qiskit
+            qiskit_circuit = tk_to_qiskit(circuit.native())
+        elif circuit._backend == "qiskit":
+            qiskit_circuit = circuit.native()
+        else:
+            raise ValueError(f"Unsupported backend: {circuit._backend}")
+
         transpiled = transpile(qiskit_circuit, self._backend)
         job = self._backend.run(transpiled, shots=shots)
         result = job.result()

@@ -139,7 +139,7 @@ class FVQE(BaseAlgorithm):
 
         if show_debug and not show_silent:
             circuit = self.build_circuit(theta, p, state_prep)
-            circuit.draw(output="mpl", filename="./img/circuit-fvqe.png", scale=0.2)
+            circuit.draw(filename="./img/circuit-fvqe.png", scale=0.2)
 
         with tqdm(
             total=num_iterations,
@@ -201,7 +201,7 @@ class FVQE(BaseAlgorithm):
                             * (
                                 self.problem.cost(
                                     self.problem.decode(b)
-                                )  # Correction : 'b' au lieu de 'bitstring'
+                                ) 
                                 ** (-tau)
                             )
                             for b, occur in counts_minus.items()
