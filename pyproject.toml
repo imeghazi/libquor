@@ -15,18 +15,20 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+ilp = ["pulp>=2.0"]
 qiskit = [
-    "qiskit",
+    "qiskit>=1.0,<2.0",
     "qiskit-aer",
-    "pytket-qiskit",
+    "pytket-qiskit<0.67.0",
 ]
 ibm = [
-    "qiskit",
+    "qiskit>=1.0,<2.0",
     "qiskit-aer",
-    "pytket-qiskit",
-    "qiskit-ibm-runtime",
+    "pytket-qiskit<0.67.0",
+    "qiskit-ibm-runtime<0.33.0"
+
 ]
-matcha = ["qmatchatea", "qtealeaves", "qiskit", "pytket-qiskit"]
+matcha = ["qmatchatea", "qtealeaves", "qiskit>=1.0,<2.0", "pytket-qiskit<0.67.0","qiskit-ibm-runtime<0.33.0"]
 visualization = [
     "matplotlib",
     "networkx",
@@ -34,3 +36,6 @@ visualization = [
     "pylatexenc",
 ]
 all = ["quantum-or-lib[qiskit,matcha,ibm,visualization]"]
+
+
+

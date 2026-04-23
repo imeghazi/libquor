@@ -68,10 +68,11 @@ class ILPMixin(ABC):
 
         # Decode and attach to result
         result["decoded"] = self.decode_ilp_solution(result["variables"])
+        result["is_opt"] = result.get("status") == "Optimal"
 
         show_verbose = output_level != OutputLevel.COMPACT
         if show_verbose:
-            print(f"Solution  : {self.format_ilp_solution(result['decoded'])}")
+            print(f"Solution  : {self.format_solution(result['decoded'])}")
 
         return result
 
@@ -87,16 +88,3 @@ class ILPMixin(ABC):
             Domain-specific solution object. Default returns variables as-is.
         """
         return variables
-
-    def format_ilp_solution(self, decoded) -> str:
-        """
-        Returns a human-readable string for the decoded solution.
-        Override in the problem class for prettier output.
-
-        Args:
-            decoded: output of decode_ilp_solution().
-
-        Returns:
-            Formatted string. Default uses str().
-        """
-        return str(decoded)

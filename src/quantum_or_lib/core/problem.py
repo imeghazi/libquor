@@ -93,6 +93,20 @@ class QuantumOptimizationProblem(ABC):
             and execution metrics.
         """
         pass
+    
+    
+    def format_solution(self, decoded) -> str:
+        """
+        Returns a human-readable string for the decoded solution.
+        Override in the problem class for prettier output.
+
+        Args:
+            decoded: output of decoding function().
+
+        Returns:
+            Formatted string. Default uses str().
+        """
+        return str(decoded)
 
     @abstractmethod
     def draw_solution(self, solution: str):
