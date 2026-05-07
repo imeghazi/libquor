@@ -1,360 +1,239 @@
 """
 quantum_or_lib/core/circuit.py
 
-Backend-agnostic quantum circuit abstraction.
-All angles are in RADIANS (same as Qiskit convention).
-The wrapper handles conversion internally per backend.
+Backend-agnostic quantum circuit — pure IR.
 
-Supported backends: "pytket" (default), "qiskit"
+Design:
+    - Qubits and classical bits are flat integers internally.
+    - Registers are metadata used by compilers to reconstruct named registers.
+    - All angles are in RADIANS.
+    - Parameters can be floats or symbolic strings (for pre-transpiled variational circuits).
+    - Two instruction types:
+        Instruction    — a primitive gate (h, cx, rz, ...)
+        BoxInstruction — a named subcircuit block (for display / hierarchical composition)
 
 Gate set (universal, no backend-specific gates):
-    h, x, cx, ccx, rz, p, cp, mcx, barrier, measure
+    Single-qubit : h, x, y, z, rx, ry, rz, p
+    Two-qubit    : cx, cp, swap
+    Three-qubit  : ccx, cswap
+    Multi-ctrl   : mcx  (decomposed into cx/ccx — no backend mcx)
+    Other        : barrier, measure, measure_all
 """
 
-import math
-from typing import Optional
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Literal, Union
+
+# A parameter is either a concrete float or a symbolic name (e.g. "theta_0")
+Parameter = Union[float, str]
 
 
 # ---------------------------------------------------------------------------
-# Qubit / Register helpers
+# IR primitives
 # ---------------------------------------------------------------------------
 
 
-class QuantumRegister:
-    """A named register of qubits."""
+@dataclass(frozen=True)
+class Instruction:
+    """A single primitive gate application."""
 
-    def __init__(self, size: int, name: str = "q"):
-        self.size = size
-        self.name = name
-        # Each element is a (register, index) pair used for addressing
-        self._qubits = [_Qubit(name, i) for i in range(size)]
-
-    def __getitem__(self, index):
-        return self._qubits[index]
-
-    def __iter__(self):
-        return iter(self._qubits)
-
-    def __len__(self):
-        return self.size
+    gate:   str
+    qubits: tuple[int, ...]
+    params: tuple[Parameter, ...] = field(default_factory=tuple)
+    clbits: tuple[int, ...]       = field(default_factory=tuple)
 
 
-class ClassicalRegister:
-    """A named register of classical bits."""
+@dataclass(frozen=True)
+class BoxInstruction:
+    """
+    A named subcircuit treated as a single block.
 
-    def __init__(self, size: int, name: str = "c"):
-        self.size = size
-        self.name = name
-        self._bits = [_Bit(name, i) for i in range(size)]
+    Compilers either:
+        - Keep it as a box  → renders as one named square in visualisation.
+        - Expand it inline  → calls flatten() before compilation.
+    """
 
-    def __getitem__(self, index):
-        return self._bits[index]
-
-    def __iter__(self):
-        return iter(self._bits)
-
-    def __len__(self):
-        return self.size
+    name:    str
+    qubits:  tuple[int, ...]
+    circuit: "QCircuit"
 
 
-class _Qubit:
-    """Internal qubit reference (register name + index)."""
+@dataclass
+class RegisterInfo:
+    """Metadata for a named register — used by compilers, not execution."""
 
-    def __init__(self, register: str, index: int):
-        self.register = register
-        self.index = index
-
-    def __repr__(self):
-        return f"{self.register}[{self.index}]"
-
-
-class _Bit:
-    """Internal classical bit reference."""
-
-    def __init__(self, register: str, index: int):
-        self.register = register
-        self.index = index
-
-    def __repr__(self):
-        return f"{self.register}[{self.index}]"
+    name:  str
+    start: int
+    size:  int
+    kind:  Literal["quantum", "classical"]
 
 
 # ---------------------------------------------------------------------------
-# Main QCircuit class
+# QCircuit
 # ---------------------------------------------------------------------------
 
 
 class QCircuit:
     """
-    Backend-agnostic quantum circuit.
+    Backend-agnostic quantum circuit (pure IR).
 
     Usage:
-        qc = QCircuit(backend="pytket")   # default
-        qc = QCircuit(backend="qiskit")
+        qc = QCircuit(name="MyCircuit")
+        q  = qc.add_register("q", 3)       # returns range(0, 3)
+        anc = qc.add_register("anc", 1)    # returns range(3, 4)
+        c  = qc.add_register("c", 3, kind="classical")
 
-    All gate methods accept _Qubit objects (from QuantumRegister)
-    or plain integers as qubit indices.
+        qc.h(q[0])
+        qc.cx(q[0], q[1])
+        qc.ry("theta_0", q[2])             # symbolic parameter
+        qc.measure_all(q, c)
+
+        bound = qc.bind({"theta_0": 0.785})  # returns new circuit, concrete params
     """
 
     def __init__(
-        self,
-        num_qubits: int = 0,
-        num_clbits: int = 0,
-        backend: str = "pytket",
-        name: str = "",
+        self, 
+        num_qubits: int = 0, 
+        num_clbits: int = 0, 
+        name: str = "", 
+        **kwargs
     ):
-        self._backend = backend
-        self._name = name
-        self._num_qubits = num_qubits
-        self._num_clbits = num_clbits
-        self._circuit = self._init_backend_circuit(num_qubits, num_clbits, name)
+        """
+        Args:
+            num_qubits: Auto-creates a default quantum register "q" if > 0.
+            num_clbits: Auto-creates a default classical register "c" if > 0.
+            name:       Optional name for the circuit.
+            **kwargs:   Swallows legacy arguments like `backend=` to prevent crashes.
+        """
+        self.name = name
+        self._instructions: list[Instruction | BoxInstruction] = []
+        self._registers:    list[RegisterInfo]                 = []
+        self._num_qubits  = 0
+        self._num_clbits  = 0
 
-    # ------------------------------------------------------------------
-    # Backend initialisation
-    # ------------------------------------------------------------------
-
-    def _init_backend_circuit(self, num_qubits, num_clbits, name):
-        if self._backend == "pytket":
-            from pytket import Circuit
-
-            return Circuit(num_qubits, num_clbits, name=name if name else None)
-
-        elif self._backend == "qiskit":
-            from qiskit import QuantumCircuit as QiskitCircuit
-
-            if num_qubits > 0:
-                return QiskitCircuit(num_qubits, num_clbits, name=name)
-            return QiskitCircuit(name=name)
-
-        else:
-            raise ValueError(
-                f"Unsupported backend: {self._backend}. Choose 'pytket' or 'qiskit'."
-            )
-
+        # Create default registers if numbers are provided directly
+        if num_qubits > 0:
+            self.add_register("q", num_qubits, kind="quantum")
+        
+        if num_clbits > 0:
+            self.add_register("c", num_clbits, kind="classical")
     # ------------------------------------------------------------------
     # Register management
     # ------------------------------------------------------------------
 
-    def add_register(self, *registers):
+    def add_register(
+        self,
+        name: str,
+        size: int,
+        kind: Literal["quantum", "classical"] = "quantum",
+    ) -> range:
         """
-        Add quantum or classical registers to the circuit.
-        Accepts QuantumRegister and ClassicalRegister objects.
+        Add a named register. Returns a range of flat indices for addressing.
+
+        Args:
+            name: register name (used by compilers and display).
+            size: number of qubits / bits.
+            kind: "quantum" (default) or "classical".
+
+        Returns:
+            range of flat integer indices.
+
+        Example:
+            q   = qc.add_register("q", 3)       # range(0, 3)
+            anc = qc.add_register("anc", 2)     # range(3, 5)
+            qc.cx(q[0], anc[1])                 # indices 0 and 4
         """
-        for reg in registers:
-            if isinstance(reg, QuantumRegister):
-                self._add_quantum_register(reg)
-            elif isinstance(reg, ClassicalRegister):
-                self._add_classical_register(reg)
-            else:
-                raise TypeError(
-                    f"Expected QuantumRegister or ClassicalRegister, got {type(reg)}"
-                )
+        if kind == "quantum":
+            start = self._num_qubits
+            self._num_qubits += size
+        else:
+            start = self._num_clbits
+            self._num_clbits += size
 
-    def _add_quantum_register(self, reg: QuantumRegister):
-        self._num_qubits += reg.size
-        if self._backend == "pytket":
-            self._circuit.add_q_register(reg.name, reg.size)
-        elif self._backend == "qiskit":
-            from qiskit import QuantumRegister as QiskitQReg
-
-            self._circuit.add_register(QiskitQReg(reg.size, reg.name))
-
-    def _add_classical_register(self, reg: ClassicalRegister):
-        self._num_clbits += reg.size
-        if self._backend == "pytket":
-            self._circuit.add_c_register(reg.name, reg.size)
-        elif self._backend == "qiskit":
-            from qiskit import ClassicalRegister as QiskitCReg
-
-            self._circuit.add_register(QiskitCReg(reg.size, reg.name))
-
-    # ------------------------------------------------------------------
-    # Qubit index resolution
-    # ------------------------------------------------------------------
-
-    def _q(self, qubit) -> int:
-        """Resolve a qubit (_Qubit or int) to a backend-specific reference."""
-        if isinstance(qubit, int):
-            if self._backend == "pytket":
-                from pytket.circuit import Qubit as PytketQubit
-
-                return PytketQubit(qubit)
-            return qubit
-
-        if isinstance(qubit, _Qubit):
-            if self._backend == "pytket":
-                from pytket.circuit import Qubit as PytketQubit
-
-                return PytketQubit(qubit.register, qubit.index)
-            elif self._backend == "qiskit":
-                # Qiskit accepts (register_name, index) or the raw qubit
-                return (qubit.register, qubit.index)
-
-        raise TypeError(f"Unsupported qubit type: {type(qubit)}")
-
-    def _b(self, bit) -> int:
-        """Resolve a classical bit reference."""
-        if isinstance(bit, int):
-            if self._backend == "pytket":
-                from pytket.circuit import Bit as PytketBit
-
-                return PytketBit(bit)
-            return bit
-
-        if isinstance(bit, _Bit):
-            if self._backend == "pytket":
-                from pytket.circuit import Bit as PytketBit
-
-                return PytketBit(bit.register, bit.index)
-            elif self._backend == "qiskit":
-                return (bit.register, bit.index)
-
-        raise TypeError(f"Unsupported bit type: {type(bit)}")
-
-    def _rad_to_backend(self, angle_rad: float) -> float:
-        """
-        Convert radians to the backend's native angle unit.
-        - Qiskit: radians (no conversion)
-        - pytket: half-turns (angle / π)
-          pytket Rz(t) = exp(-i * t * π/2 * Z), matching Qiskit's Rz(θ)=exp(-iθ/2 Z)
-          so pytket_t = θ / π
-        """
-        if self._backend == "pytket":
-            return angle_rad / math.pi
-        return angle_rad
+        self._registers.append(RegisterInfo(name, start, size, kind))
+        return range(start, start + size)
 
     # ------------------------------------------------------------------
     # Single-qubit gates
     # ------------------------------------------------------------------
 
-    def h(self, qubit):
+    def h(self, qubit: int):
         """Hadamard gate."""
-        q = self._q(qubit)
-        if self._backend == "pytket":
-            self._circuit.H(q)
-        elif self._backend == "qiskit":
-            self._circuit.h(q)
+        self._instructions.append(Instruction("h", (qubit,)))
 
-    def x(self, qubit):
+    def x(self, qubit: int):
         """Pauli-X (NOT) gate."""
-        q = self._q(qubit)
-        if self._backend == "pytket":
-            self._circuit.X(q)
-        elif self._backend == "qiskit":
-            self._circuit.x(q)
+        self._instructions.append(Instruction("x", (qubit,)))
 
-    def y(self, qubit):
+    def y(self, qubit: int):
         """Pauli-Y gate."""
-        q = self._q(qubit)
-        if self._backend == "pytket":
-            self._circuit.Y(q)
-        elif self._backend == "qiskit":
-            self._circuit.y(q)
+        self._instructions.append(Instruction("y", (qubit,)))
 
-    def z(self, qubit):
+    def z(self, qubit: int):
         """Pauli-Z gate."""
-        q = self._q(qubit)
-        if self._backend == "pytket":
-            self._circuit.Z(q)
-        elif self._backend == "qiskit":
-            self._circuit.z(q)
+        self._instructions.append(Instruction("z", (qubit,)))
 
-    def rx(self, angle: float, qubit):
-        """
-        RX rotation gate.
-        angle: rotation angle in RADIANS.
-        """
-        q = self._q(qubit)
-        t = self._rad_to_backend(angle)
-        if self._backend == "pytket":
-            self._circuit.Rx(t, q)
-        elif self._backend == "qiskit":
-            self._circuit.rx(t, q)
+    def rx(self, angle: Parameter, qubit: int):
+        """RX rotation. angle in RADIANS or symbolic string."""
+        self._instructions.append(Instruction("rx", (qubit,), (angle,)))
 
-    def ry(self, angle: float, qubit):
-        """
-        RY rotation gate.
-        angle: rotation angle in RADIANS.
-        """
-        q = self._q(qubit)
-        t = self._rad_to_backend(angle)
-        if self._backend == "pytket":
-            self._circuit.Ry(t, q)
-        elif self._backend == "qiskit":
-            self._circuit.ry(t, q)
+    def ry(self, angle: Parameter, qubit: int):
+        """RY rotation. angle in RADIANS or symbolic string."""
+        self._instructions.append(Instruction("ry", (qubit,), (angle,)))
 
-    def rz(self, angle: float, qubit):
-        """
-        RZ rotation gate.
-        angle: rotation angle in RADIANS.
-        """
-        q = self._q(qubit)
-        t = self._rad_to_backend(angle)
-        if self._backend == "pytket":
-            self._circuit.Rz(t, q)
-        elif self._backend == "qiskit":
-            self._circuit.rz(t, q)
+    def rz(self, angle: Parameter, qubit: int):
+        """RZ rotation. angle in RADIANS or symbolic string."""
+        self._instructions.append(Instruction("rz", (qubit,), (angle,)))
 
-    def p(self, angle: float, qubit):
-        """
-        Phase gate P(θ) = [[1, 0], [0, e^iθ]].
-        angle in RADIANS.
-        """
-        q = self._q(qubit)
-        t = self._rad_to_backend(angle)
-        if self._backend == "pytket":
-            # pytket: U1(t) is equivalent to phase gate, angle in half-turns
-            self._circuit.U1(t, q)
-        elif self._backend == "qiskit":
-            self._circuit.p(t, q)
+    def p(self, angle: Parameter, qubit: int):
+        """Phase gate P(θ) = diag(1, e^iθ). angle in RADIANS or symbolic string."""
+        self._instructions.append(Instruction("p", (qubit,), (angle,)))
 
     # ------------------------------------------------------------------
     # Two-qubit gates
     # ------------------------------------------------------------------
 
-    def cx(self, control, target):
+    def cx(self, control: int, target: int):
         """Controlled-X (CNOT) gate."""
-        c, t = self._q(control), self._q(target)
-        if self._backend == "pytket":
-            self._circuit.CX(c, t)
-        elif self._backend == "qiskit":
-            self._circuit.cx(c, t)
+        self._instructions.append(Instruction("cx", (control, target)))
 
-    def cp(self, angle: float, control, target):
-        """
-        Controlled-Phase gate.
-        angle in RADIANS.
-        """
-        c, t = self._q(control), self._q(target)
-        ang = self._rad_to_backend(angle)
-        if self._backend == "pytket":
-            self._circuit.CU1(ang, c, t)
-        elif self._backend == "qiskit":
-            self._circuit.cp(ang, c, t)
+    def cp(self, angle: Parameter, control: int, target: int):
+        """Controlled-Phase gate. angle in RADIANS or symbolic string."""
+        self._instructions.append(Instruction("cp", (control, target), (angle,)))
+
+    def swap(self, a: int, b: int):
+        """SWAP gate."""
+        self._instructions.append(Instruction("swap", (a, b)))
 
     # ------------------------------------------------------------------
     # Three-qubit gates
     # ------------------------------------------------------------------
 
-    def ccx(self, control1, control2, target):
+    def ccx(self, control1: int, control2: int, target: int):
         """Toffoli (CCX) gate."""
-        c1 = self._q(control1)
-        c2 = self._q(control2)
-        t = self._q(target)
-        if self._backend == "pytket":
-            self._circuit.CCX(c1, c2, t)
-        elif self._backend == "qiskit":
-            self._circuit.ccx(c1, c2, t)
+        self._instructions.append(Instruction("ccx", (control1, control2, target)))
+
+    def cswap(self, control: int, a: int, b: int):
+        """Controlled-SWAP (Fredkin) gate."""
+        self._instructions.append(Instruction("cswap", (control, a, b)))
 
     # ------------------------------------------------------------------
-    # Multi-controlled gates
+    # Multi-controlled X  (decomposed — no backend-specific mcx)
     # ------------------------------------------------------------------
 
-    def mcx(self, controls: list, target, ancillas: Optional[list] = None):
+    def mcx(self, controls: list[int], target: int, ancillas: list[int] | None = None):
         """
-        Multi-controlled X gate.
-        Decomposed internally into cx/ccx — no backend-specific mcx used.
-        ancillas: required when len(controls) > 2.
+        Multi-controlled X gate, decomposed into cx / ccx.
+
+        Args:
+            controls: list of control qubit indices.
+            target:   target qubit index.
+            ancillas: required when len(controls) > 2.
+                      Needs at least len(controls) - 2 ancilla qubits.
+
+        Raises:
+            ValueError: if not enough ancillas provided.
         """
         n = len(controls)
         if n == 0:
@@ -366,14 +245,14 @@ class QCircuit:
         else:
             if ancillas is None or len(ancillas) < n - 2:
                 raise ValueError(
-                    f"mcx with {n} controls requires at least {n - 2} ancilla qubits."
+                    f"mcx with {n} controls needs at least {n - 2} ancilla qubits."
                 )
-            # Ladder decomposition using ancillas
+            # Ladder decomposition
             self.ccx(controls[0], controls[1], ancillas[0])
             for i in range(2, n):
                 self.ccx(controls[i], ancillas[i - 2], ancillas[i - 1])
             self.cx(ancillas[n - 2], target)
-            # Uncompute ancillas
+            # Uncompute
             for i in range(n - 1, 1, -1):
                 self.ccx(controls[i], ancillas[i - 2], ancillas[i - 1])
             self.ccx(controls[0], controls[1], ancillas[0])
@@ -382,188 +261,199 @@ class QCircuit:
     # Barrier and measure
     # ------------------------------------------------------------------
 
-    def barrier(self, *qubits):
+    def barrier(self, *qubits: int):
         """
-        Insert a barrier.
-        In pytket barriers are no-ops for simulation but preserved for visualisation.
+        Insert a barrier across qubits.
+        No-op for simulation; preserved for visualisation and compilation hints.
+        Defaults to all qubits if none specified.
         """
-        if self._backend == "pytket":
-            if qubits:
-                self._circuit.add_barrier([self._q(q) for q in qubits])
-            else:
-                self._circuit.add_barrier(list(self._circuit.qubits))
-        elif self._backend == "qiskit":
-            if qubits:
-                self._circuit.barrier(*[self._q(q) for q in qubits])
-            else:
-                self._circuit.barrier()
+        targets = qubits if qubits else tuple(range(self._num_qubits))
+        self._instructions.append(Instruction("barrier", targets))
 
-    def measure(self, qubits, bits):
+    def measure(self, qubit: int, clbit: int):
+        """Measure a single qubit into a classical bit."""
+        self._instructions.append(Instruction("measure", (qubit,), (), (clbit,)))
+
+    def measure_all(self, qubits: range | list[int] | None = None, clbits: range | list[int] | None = None):
         """
-        Measure qubits into classical bits.
-        Accepts registers (iterable) or single qubit/bit.
-        """
-        if hasattr(qubits, "__iter__") and not isinstance(qubits, _Qubit):
-            for q, b in zip(qubits, bits):
-                self._measure_one(q, b)
-        else:
-            self._measure_one(qubits, bits)
-
-    def _measure_one(self, qubit, bit):
-        q = self._q(qubit)
-        b = self._b(bit)
-        if self._backend == "pytket":
-            self._circuit.Measure(q, b)
-        elif self._backend == "qiskit":
-            self._circuit.measure(q, b)
-
-    # ------------------------------------------------------------------
-    # Sub-circuit composition
-    # ------------------------------------------------------------------
-
-    def append(
-        self, sub_circuit: "QCircuit", qubits: list, clbits: Optional[list] = None
-    ):
-        """
-        Append a sub-circuit onto this circuit at the given qubit positions.
-        Both circuits must use the same backend.
-        """
-        if sub_circuit._backend != self._backend:
-            raise ValueError(
-                "Cannot append: sub_circuit and parent use different backends."
-            )
-        if self._backend == "pytket":
-            from pytket.circuit import CircBox
-
-            box = CircBox(sub_circuit._circuit)
-            self._circuit.add_circbox(box, [self._q(q) for q in qubits])
-
-        elif self._backend == "qiskit":
-            inner = sub_circuit._circuit.copy()
-            inner.remove_final_measurements(inplace=False)
-            inner.data = [
-                inst for inst in inner.data if inst.operation.name != "barrier"
-            ]
-            gate = inner.to_gate(label=sub_circuit._name)
-            self._circuit.append(gate, [self._q(q) for q in qubits])
-
-    def as_box(self):
-        """Returns this circuit wrapped as a named box for use in a parent circuit."""
-        if self._backend == "pytket":
-            from pytket.circuit import CircBox
-
-            return CircBox(self._circuit)
-        elif self._backend == "qiskit":
-            return self._circuit.to_gate(label=self._name)
-
-    def controlled(self, num_controls: int = 1) -> "QCircuit":
-        """
-        Return a new QCircuit wrapping the controlled version of this circuit.
-        """
-        if self._backend == "qiskit":
-            controlled_gate = self._circuit.to_gate().control(num_controls)
-            # Wrap back into a QCircuit so callers can use .append()
-            wrapper = QCircuit(backend=self._backend, name=f"C-{self._name}")
-            wrapper._circuit = controlled_gate  # raw gate, appendable
-            return wrapper
-        elif self._backend == "pytket":
-            raise NotImplementedError(
-                "controlled() is not yet implemented for pytket backend. "
-                "Manually construct the controlled unitary or use qiskit backend "
-                "for circuits requiring .controlled()."
-            )
-
-    def draw(
-        self,
-        output: str = "text",
-        filename: str = None,
-        scale: float = 1.0,
-    ):
-        """
-        Draws or prints the circuit.
+        Measure a set of qubits into classical bits (1-to-1 mapping).
 
         Args:
-            output:   output format.
-                    'text'  — ASCII diagram in terminal (default).
-                    'mpl'   — matplotlib figure (qiskit only).
-                    'latex' — LaTeX diagram saved to file (qiskit only).
-                    'html'  — HTML render (pytket only).
-            filename: path to save the output. Required for 'latex' and 'html'.
-                    For 'mpl', saves the figure if provided, shows it otherwise.
-            scale:    scaling factor for 'mpl' output (default 1.0).
-
-        Returns:
-            None. Prints to terminal or saves/shows a figure.
+            qubits: qubit indices to measure. Defaults to all qubits.
+            clbits: classical bit indices. Defaults to matching flat indices.
 
         Raises:
-            ValueError: if the output format is not supported by the backend.
+            ValueError: if lengths do not match or not enough classical bits.
         """
-        if self._backend == "qiskit":
-            if output == "text":
-                print(self._circuit.draw(output="text"))
-            elif output == "mpl":
-                fig = self._circuit.draw(output="mpl", scale=scale)
-                if filename:
-                    fig.savefig(filename, bbox_inches="tight", dpi=150)
-                else:
-                    import matplotlib.pyplot as plt
+        qs = list(qubits) if qubits is not None else list(range(self._num_qubits))
+        bs = list(clbits)  if clbits is not None else list(range(len(qs)))
 
-                    plt.show()
-            elif output == "latex":
-                if not filename:
-                    raise ValueError("filename is required for latex output.")
-                self._circuit.draw(output="latex", filename=filename)
-            else:
-                raise ValueError(
-                    f"Unsupported output format '{output}' for qiskit backend. "
-                    f"Choose from: 'text', 'mpl', 'latex'."
-                )
-
-        elif self._backend == "pytket":
-            if output == "text":
-                for cmd in self._circuit.get_commands():
-                    print(cmd)
-            elif output == "html":
-                if not filename:
-                    raise ValueError("filename is required for html output.")
-                from pytket.circuit.display import render_circuit_as_html
-
-                render_circuit_as_html(self._circuit, filename)
-            else:
-                raise ValueError(
-                    f"Unsupported output format '{output}' for pytket backend. "
-                    f"Choose from: 'text', 'html'."
-                )
+        if len(qs) != len(bs):
+            raise ValueError(
+                f"measure_all: {len(qs)} qubits but {len(bs)} classical bits."
+            )
+        if bs and max(bs) >= self._num_clbits:
+            raise ValueError(
+                f"Classical bit index {max(bs)} out of range (circuit has {self._num_clbits} clbits)."
+            )
+        for q, b in zip(qs, bs):
+            self.measure(q, b)
 
     # ------------------------------------------------------------------
-    # Export / introspection
+    # Composition
     # ------------------------------------------------------------------
 
-    def to_qasm(self) -> str:
-        """Export circuit to OpenQASM 2.0 string."""
-        if self._backend == "qiskit":
-            from qiskit import qasm2
+    def append(self, subcircuit: "QCircuit", qubits: list[int], unbox: bool = False):
+        """
+        Append a subcircuit onto this circuit.
 
-            return qasm2.dumps(self._circuit)
-        elif self._backend == "pytket":
-            from pytket.qasm import circuit_to_qasm_str
+        Args:
+            subcircuit: the circuit to append.
+            qubits:     parent qubit indices the subcircuit maps onto.
 
-            return circuit_to_qasm_str(self._circuit)
+        Raises:
+            ValueError: if len(qubits) != subcircuit.num_qubits.
+        """
+        if len(qubits) != subcircuit._num_qubits:
+            raise ValueError(
+                f"append: expected {subcircuit._num_qubits} qubits, got {len(qubits)}."
+            )
+        self._instructions.append(
+            BoxInstruction(subcircuit.name, tuple(qubits), subcircuit)
+        )
+        
+    # ------------------------------------------------------------------
+    # Symbolic parameters
+    # ------------------------------------------------------------------
 
-    def native(self):
-        """Return the raw backend circuit object (QuantumCircuit or pytket Circuit)."""
-        return self._circuit
+    def parameters(self) -> set[str]:
+        """
+        Return the set of all symbolic parameter names in this circuit.
+        Recursively includes parameters inside BoxInstructions.
+        """
+        params = set()
+        for inst in self._instructions:
+            if isinstance(inst, BoxInstruction):
+                params |= inst.circuit.parameters()
+            else:
+                for p in inst.params:
+                    if isinstance(p, str):
+                        params.add(p)
+        return params
+
+    def bind(self, values: dict[str, float]) -> "QCircuit":
+        """
+        Return a new QCircuit with symbolic parameters replaced by concrete values.
+        Does not modify this circuit.
+
+        Args:
+            values: mapping of parameter name → float value.
+
+        Returns:
+            New QCircuit with all matching parameters substituted.
+
+        Example:
+            bound = qc.bind({"theta_0": 0.785, "phi_1": 1.57})
+        """
+        bound = QCircuit(name=self.name)
+        bound._num_qubits = self._num_qubits
+        bound._num_clbits = self._num_clbits
+        bound._registers  = list(self._registers)
+
+        def _sub(p: Parameter) -> Parameter:
+            return values[p] if isinstance(p, str) and p in values else p
+
+        for inst in self._instructions:
+            if isinstance(inst, BoxInstruction):
+                bound._instructions.append(
+                    BoxInstruction(inst.name, inst.qubits, inst.circuit.bind(values))
+                )
+            else:
+                bound._instructions.append(
+                    Instruction(inst.gate, inst.qubits, tuple(_sub(p) for p in inst.params), inst.clbits)
+                )
+        return bound
+
+    def is_concrete(self) -> bool:
+        """Return True if the circuit has no symbolic parameters."""
+        return len(self.parameters()) == 0
+
+    # ------------------------------------------------------------------
+    # Flattening  (for compilation)
+    # ------------------------------------------------------------------
+
+    def flatten(self) -> "QCircuit":
+        """
+        Return a new QCircuit with all BoxInstructions expanded into primitive gates.
+        Used by compilers before sending to a backend.
+
+        Returns:
+            New QCircuit containing only Instruction objects.
+        """
+        flat = QCircuit(name=self.name)
+        flat._num_qubits = self._num_qubits
+        flat._num_clbits = self._num_clbits
+        flat._registers  = list(self._registers)
+
+        for inst in self._instructions:
+            if isinstance(inst, BoxInstruction):
+                sub_flat = inst.circuit.flatten()
+                flat.compose(sub_flat, list(inst.qubits))
+            else:
+                flat._instructions.append(inst)
+
+        return flat
+
+    # ------------------------------------------------------------------
+    # Introspection
+    # ------------------------------------------------------------------
 
     @property
     def num_qubits(self) -> int:
         return self._num_qubits
 
     @property
-    def name(self) -> str:
-        return self._name
+    def num_clbits(self) -> int:
+        return self._num_clbits
 
-    def __repr__(self):
+    @property
+    def instructions(self) -> list[Instruction | BoxInstruction]:
+        """Read-only view of the instruction list."""
+        return list(self._instructions)
+
+    @property
+    def registers(self) -> list[RegisterInfo]:
+        """Read-only view of register metadata."""
+        return list(self._registers)
+
+    def depth(self) -> int:
+        """
+        Returns the circuit depth (longest gate path), counting each instruction as 1.
+        BoxInstructions are counted as their own flattened depth.
+        """
+        if not self._instructions:
+            return 0
+        qubit_depth = [0] * self._num_qubits
+        for inst in self._instructions:
+            if isinstance(inst, BoxInstruction):
+                sub_depth = inst.circuit.depth()
+                d = max((qubit_depth[q] for q in inst.qubits), default=0) + sub_depth
+            else:
+                d = max((qubit_depth[q] for q in inst.qubits), default=0) + 1
+            for q in inst.qubits:
+                qubit_depth[q] = d
+        return max(qubit_depth)
+
+    def __len__(self) -> int:
+        """Number of instructions (boxes count as 1)."""
+        return len(self._instructions)
+
+    def __repr__(self) -> str:
+        param_info = f", params={self.parameters()}" if self.parameters() else ""
         return (
-            f"QCircuit(backend={self._backend!r}, "
-            f"qubits={self._num_qubits}, name={self._name!r})"
+            f"QCircuit(name={self.name!r}, "
+            f"qubits={self._num_qubits}, "
+            f"clbits={self._num_clbits}, "
+            f"instructions={len(self._instructions)}"
+            f"{param_info})"
         )

@@ -65,7 +65,7 @@ def ry_brickwork_ansatz(
 
         # RY rotation layer
         for i in range(num_qubits):
-            qc.ry(float(theta[offset + i]), i)
+            qc.ry(theta[offset + i], i)
 
         # Brickwork entanglement — skip on last layer (no entanglement after final RY)
         if layer < p - 1:
