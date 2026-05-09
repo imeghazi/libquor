@@ -39,15 +39,12 @@ class QuantumOptimizationProblem(ABC):
     Algorithm-specific methods are defined in mixins.
     """
 
-    def __init__(self, name: str, backend: str = "pytket"):
+    def __init__(self, name: str):
         """
         Args:
             name:    human-readable name of the problem instance.
-            backend: target backend for circuit construction,
-                     'pytket' (default) or 'qiskit'.
         """
         self.name = name
-        self.backend = backend
 
     @property
     @abstractmethod
@@ -93,8 +90,7 @@ class QuantumOptimizationProblem(ABC):
             and execution metrics.
         """
         pass
-    
-    
+
     def format_solution(self, decoded) -> str:
         """
         Returns a human-readable string for the decoded solution.
@@ -161,7 +157,7 @@ class QuantumOptimizationProblem(ABC):
         Returns:
             QCircuit preparing the initial quantum state.
         """
-        qc = QCircuit(self.num_decision_qubits, backend=self.backend, name="StatePrep")
+        qc = QCircuit(self.num_decision_qubits, name="StatePrep")
         for i in range(self.num_decision_qubits):
             qc.h(i)
         return qc

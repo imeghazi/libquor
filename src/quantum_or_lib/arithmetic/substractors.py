@@ -16,8 +16,8 @@ Public API:
     apply_un_subs(qc, c, a, b)               in-place inverse
     apply_csubs(qc, ctrl, c, a, b, ancillas) in-place controlled subtraction
     apply_un_csubs(qc, ctrl, c, a, b, anc)   in-place inverse controlled subtraction
-    subs(n, backend)                         standalone QCircuit
-    un_subs(n, backend)                      standalone inverse QCircuit
+    subs(n)                                  standalone QCircuit
+    un_subs(n)                               standalone inverse QCircuit
 """
 
 from quantum_or_lib.core.circuit import QCircuit
@@ -206,13 +206,12 @@ def apply_un_csubs(
 # ---------------------------------------------------------------------------
 
 
-def subs(n: int, backend: str = "pytket") -> QCircuit:
+def subs(n: int) -> QCircuit:
     """
     Returns a standalone QCircuit implementing (a, b) → (a, b-a).
 
     Args:
         n:       number of qubits per value register.
-        backend: target backend, 'pytket' (default) or 'qiskit'.
 
     Returns:
         QCircuit with 2n+2 qubits.
@@ -222,19 +221,18 @@ def subs(n: int, backend: str = "pytket") -> QCircuit:
         ValueError: if n <= 0.
     """
     check_positive(n)
-    qc = QCircuit(2 * n + 2, backend=backend, name="Subs")
+    qc = QCircuit(2 * n + 2, name="Subs")
     c, a, b = _layout(n)
     apply_subs(qc, c, a, b)
     return qc
 
 
-def un_subs(n: int, backend: str = "pytket") -> QCircuit:
+def un_subs(n: int) -> QCircuit:
     """
     Returns a standalone QCircuit implementing (a, b-a) → (a, b).
 
     Args:
         n:       number of qubits per value register.
-        backend: target backend, 'pytket' (default) or 'qiskit'.
 
     Returns:
         QCircuit with 2n+2 qubits.
@@ -244,7 +242,7 @@ def un_subs(n: int, backend: str = "pytket") -> QCircuit:
         ValueError: if n <= 0.
     """
     check_positive(n)
-    qc = QCircuit(2 * n + 2, backend=backend, name="InvSubs")
+    qc = QCircuit(2 * n + 2, name="InvSubs")
     c, a, b = _layout(n)
     apply_un_subs(qc, c, a, b)
     return qc

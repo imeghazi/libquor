@@ -141,6 +141,13 @@ class FVQE(BaseAlgorithm):
             circuit = self.build_circuit(theta, p, state_prep)
             circuit.draw(filename="./img/circuit-fvqe.png", scale=0.2)
 
+        num_params = len(theta)
+        symbolic_names = [f"th_{i}" for i in range(num_params)]
+        abstract_qc = self._build_circuit(state_prep, symbolic_names, n, p)
+        compiled_qc = self.runner.compile(abstract_qc)
+        def get_bindings(values_array):
+            return {symbolic_names[j]: values_array[j] for j in range(num_params)}
+        
         with tqdm(
             total=num_iterations,
             desc="  Optimising",
@@ -150,10 +157,12 @@ class FVQE(BaseAlgorithm):
         ) as pbar:
             for iteration in range(num_iterations):
                 prev_theta = np.copy(theta)
-
-                # Step 1: compute avg cost and filter F
-                qc = self._build_circuit(state_prep, prev_theta, n, p)
-                counts = self.runner.execute(qc, num_shots)
+             
+                counts = self.runner.execute_compiled(
+                    compiled_qc, 
+                    get_bindings(prev_theta), 
+                    num_shots
+                )
 
                 avg_cost = 0.0
                 filtered_F = 0.0
@@ -178,8 +187,10 @@ class FVQE(BaseAlgorithm):
                 # Step 2: parameter shift gradient
                 for i in range(len(theta)):
                     prev_theta[i] += math.pi / 2
-                    counts_plus = self.runner.execute(
-                        self._build_circuit(state_prep, prev_theta, n, p), num_shots
+                    counts_plus = self.runner.execute_compiled(
+                        compiled_qc, 
+                        get_bindings(prev_theta), 
+                        num_shots
                     )
                     F_plus = (
                         sum(
@@ -192,8 +203,10 @@ class FVQE(BaseAlgorithm):
                     prev_theta[i] -= math.pi / 2
 
                     prev_theta[i] -= math.pi / 2
-                    counts_minus = self.runner.execute(
-                        self._build_circuit(state_prep, prev_theta, n, p), num_shots
+                    counts_minus = self.runner.execute_compiled(
+                        compiled_qc, 
+                        get_bindings(prev_theta), 
+                        num_shots
                     )
                     F_minus = (
                         sum(
@@ -236,8 +249,11 @@ class FVQE(BaseAlgorithm):
 
                 pbar.update(1)
 
-        final_qc = self._build_circuit(state_prep, theta, n, p)
-        final_counts = self.runner.execute(final_qc, num_shots)
+        final_counts = self.runner.execute_compiled(
+            compiled_qc, 
+            get_bindings(theta), 
+            num_shots
+        )
         best_bitstring = min(
             final_counts, key=lambda b: self.problem.cost(self.problem.decode(b))
         )

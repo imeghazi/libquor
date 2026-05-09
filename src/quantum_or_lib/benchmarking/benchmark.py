@@ -297,15 +297,22 @@ class Benchmark:
         # Track circuit executions by wrapping runner.execute
         n_circuit_executions = 0
         original_execute = runner.execute
+        original_execute_compiled = getattr(runner, "execute_compiled", None)
 
         def counting_execute(circuit, shots):
             nonlocal n_circuit_executions
             n_circuit_executions += 1
             return original_execute(circuit, shots)
+        
+        def counting_execute_compiled(compiled, params, shots):
+            nonlocal n_circuit_executions
+            n_circuit_executions += 1
+            return original_execute_compiled(compiled, params, shots)
 
         runner.execute = counting_execute
+        if original_execute_compiled:
+            runner.execute_compiled = counting_execute_compiled
 
-        # Run
         start = time.time()
         result = algorithm.run(
             **algo_config.run_kwargs,
@@ -313,8 +320,9 @@ class Benchmark:
         )
         elapsed = time.time() - start
 
-        # Restore runner
         runner.execute = original_execute
+        if original_execute_compiled:
+            runner.execute_compiled = original_execute_compiled
 
         if show_debug:
             tqdm.write(

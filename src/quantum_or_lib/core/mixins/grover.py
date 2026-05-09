@@ -68,9 +68,7 @@ class GroverMixin(ABC):
         decision_qubits = list(range(offset, offset + n))
         offset += n
         phase_flip_qubit = list(range(offset, offset + 1))
-        qc = QCircuit(
-            self.num_decision_qubits + 1, backend=self.backend, name="GroverStatePrep"
-        )
+        qc = QCircuit(self.num_decision_qubits + 1, name="GroverStatePrep")
         for i in range(len(decision_qubits)):
             qc.h(i)
 

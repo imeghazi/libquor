@@ -17,8 +17,8 @@ Qubit layout:
     output     : 1 qubit (flipped iff all variables differ)
 
 Public API:
-    all_diff(n_var, size_var, backend, ancillas, name)     standalone QCircuit
-    un_all_diff(n_var, size_var, backend, ancillas, name)  standalone inverse QCircuit
+    all_diff(n_var, size_var, ancillas, name)     standalone QCircuit
+    un_all_diff(n_var, size_var, ancillas, name)  standalone inverse QCircuit
     apply_all_diff(qc, var_qubits, n_var, size_var, neq_ancillas, mcx_ancillas, out)
     apply_un_all_diff(qc, var_qubits, n_var, size_var, neq_ancillas, mcx_ancillas, out)
 """
@@ -187,7 +187,6 @@ def apply_un_all_diff(
 def all_diff(
     n_var: int,
     size_var: int,
-    backend: str = "pytket",
     mcx_ancillas: list = None,
     name: str = "AllDiff",
 ) -> QCircuit:
@@ -200,7 +199,6 @@ def all_diff(
     Args:
         n_var:        number of variables.
         size_var:     number of qubits per variable.
-        backend:      target backend, 'pytket' (default) or 'qiskit'.
         mcx_ancillas: external ancilla qubits for MCX decomposition.
         name:         circuit name.
 
@@ -217,7 +215,7 @@ def all_diff(
 
     n_pairs = n_var * (n_var - 1) // 2
     n_total = n_var * size_var + n_pairs + 1
-    qc = QCircuit(n_total, backend=backend, name=name)
+    qc = QCircuit(n_total, name=name)
     var_qubits, neq_ancillas, output = _layout(n_var, size_var)
     apply_all_diff(qc, var_qubits, n_var, size_var, neq_ancillas, mcx_ancillas, output)
     return qc
@@ -226,7 +224,6 @@ def all_diff(
 def un_all_diff(
     n_var: int,
     size_var: int,
-    backend: str = "pytket",
     mcx_ancillas: list = None,
     name: str = "InvAllDiff",
 ) -> QCircuit:
@@ -238,7 +235,6 @@ def un_all_diff(
     Args:
         n_var:        number of variables.
         size_var:     number of qubits per variable.
-        backend:      target backend, 'pytket' (default) or 'qiskit'.
         mcx_ancillas: external ancilla qubits for MCX decomposition.
         name:         circuit name.
 
@@ -255,7 +251,7 @@ def un_all_diff(
 
     n_pairs = n_var * (n_var - 1) // 2
     n_total = n_var * size_var + n_pairs + 1
-    qc = QCircuit(n_total, backend=backend, name=name)
+    qc = QCircuit(n_total, name=name)
     var_qubits, neq_ancillas, output = _layout(n_var, size_var)
     apply_un_all_diff(
         qc, var_qubits, n_var, size_var, neq_ancillas, mcx_ancillas, output

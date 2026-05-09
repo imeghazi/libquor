@@ -9,7 +9,7 @@ Public API:
     apply_un_eq(qc, a, b, res, ancillas)    inverse of apply_eq
     apply_neq(qc, a, b, res, ancillas)      in-place: res |= (a != b)
     apply_un_neq(qc, a, b, res, ancillas)   inverse of apply_neq
-    leq(n, backend)                         standalone QCircuit
+    leq(n)                                  standalone QCircuit
 """
 
 from quantum_or_lib.core.circuit import QCircuit
@@ -192,13 +192,12 @@ def apply_un_neq(qc: QCircuit, a: list, b: list, res, ancillas: list = None):
 # ---------------------------------------------------------------------------
 
 
-def leq(n: int, backend: str = "pytket") -> QCircuit:
+def leq(n: int) -> QCircuit:
     """
     Returns a standalone QCircuit implementing res = (a <= b).
 
     Args:
         n:       number of qubits per value register.
-        backend: target backend, 'pytket' (default) or 'qiskit'.
 
     Returns:
         QCircuit with 2n+2 qubits.
@@ -208,7 +207,7 @@ def leq(n: int, backend: str = "pytket") -> QCircuit:
         ValueError: if n <= 0.
     """
     check_positive(n)
-    qc = QCircuit(2 * n + 2, backend=backend, name="Leq")
+    qc = QCircuit(2 * n + 2, name="Leq")
     c = [0]
     a = list(range(1, n + 1))
     b = list(range(n + 1, 2 * n + 1))

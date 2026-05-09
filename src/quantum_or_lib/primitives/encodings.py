@@ -10,13 +10,13 @@ construction in Grover search and quantum table lookups.
 Encoding convention: LSB first (qubit 0 holds the least significant bit).
 
 Public API:
-    encode(qc, v, q)                    load v into register q
-    controlled_encode(qc, ctrl, v, q)   controlled load of v into q
-    mark_basis_state(qc, v, q)          flip qubits where v has a 0 bit (for oracle selection)
-    unmark_basis_state(qc, v, q)        inverse of mark_basis_state
-    load_value(qc, value, index, out, ancillas)   MCX-based conditional value load
-    encode_vector(vector, n_index, n_value, backend)      standalone vector encoding circuit
-    encode_2d_matrix(matrix, n_index, n_value, backend)   standalone matrix encoding circuit
+    encode(qc, v, q)                            load v into register q
+    controlled_encode(qc, ctrl, v, q)           controlled load of v into q
+    mark_basis_state(qc, v, q)                  flip qubits where v has a 0 bit (for oracle selection)
+    unmark_basis_state(qc, v, q)                inverse of mark_basis_state
+    load_value(qc, value, index, out, ancillas) MCX-based conditional value load
+    encode_vector(vector, n_index, n_value)     standalone vector encoding circuit
+    encode_2d_matrix(matrix, n_index, n_value)  standalone matrix encoding circuit
 """
 
 from quantum_or_lib.core.circuit import QCircuit
@@ -220,7 +220,6 @@ def encode_vector(
     vector: list,
     n_index: int,
     n_value: int,
-    backend: str = "pytket",
     ancillas: list = None,
     name: str = "VectorEnc",
 ) -> QCircuit:
@@ -236,7 +235,6 @@ def encode_vector(
                    Must satisfy 2^n_index >= len(vector).
         n_value:   number of qubits for the value register.
                    Must satisfy 2^n_value > max(vector).
-        backend:   target backend, 'pytket' (default) or 'qiskit'.
         ancillas:  ancilla qubits for MCX decomposition (external, not in circuit).
                    Required if n_index > 2.
         name:      circuit name.
@@ -259,7 +257,7 @@ def encode_vector(
             f"but vector has {len(vector)} elements."
         )
 
-    qc = QCircuit(n_index + n_value, backend=backend, name=name)
+    qc = QCircuit(n_index + n_value, name=name)
     index = list(range(n_index))
     out = list(range(n_index, n_index + n_value))
 
@@ -275,7 +273,6 @@ def encode_2d_matrix(
     matrix: list,
     n_index: int,
     n_value: int,
-    backend: str = "pytket",
     ancillas: list = None,
     name: str = "MatrixEnc",
 ) -> QCircuit:
@@ -293,7 +290,6 @@ def encode_2d_matrix(
                    Must satisfy 2^n_index >= len(matrix).
         n_value:   number of qubits for the value register.
                    Must satisfy 2^n_value > max value in matrix.
-        backend:   target backend, 'pytket' (default) or 'qiskit'.
         ancillas:  ancilla qubits for MCX decomposition (external, not in circuit).
                    Required if 2 * n_index > 2.
         name:      circuit name.
@@ -316,7 +312,7 @@ def encode_2d_matrix(
             f"but matrix has {len(matrix)} rows."
         )
 
-    qc = QCircuit(2 * n_index + n_value, backend=backend, name=name)
+    qc = QCircuit(2 * n_index + n_value, name=name)
     row_index = list(range(n_index))
     col_index = list(range(n_index, 2 * n_index))
     out = list(range(2 * n_index, 2 * n_index + n_value))
