@@ -15,10 +15,10 @@ Public API:
     apply_un_add(qc, c, a, b)               in-place inverse
     apply_cadd(qc, ctrl, c, a, b, ancillas) in-place controlled addition
     apply_un_cadd(qc, ctrl, c, a, b, anc)   in-place inverse controlled addition
-    add(n, backend)                         standalone QCircuit
-    un_add(n, backend)                      standalone inverse QCircuit
-    cadd(n, backend)                        standalone controlled QCircuit
-    un_cadd(n, backend)                     standalone inverse controlled QCircuit
+    add(n)                                  standalone QCircuit
+    un_add(n)                               standalone inverse QCircuit
+    cadd(n)                                 standalone controlled QCircuit
+    un_cadd(n)                              standalone inverse controlled QCircuit
 """
 
 from quantum_or_lib.core.circuit import QCircuit
@@ -206,13 +206,12 @@ def apply_un_cadd(qc: QCircuit, ctrl, c: list, a: list, b: list, ancillas: list 
 # ---------------------------------------------------------------------------
 
 
-def add(n: int, backend: str = "pytket") -> QCircuit:
+def add(n: int) -> QCircuit:
     """
     Returns a standalone QCircuit implementing (a, b) → (a, a+b).
 
     Args:
         n:       number of qubits per value register.
-        backend: target backend, 'pytket' (default) or 'qiskit'.
 
     Returns:
         QCircuit with 2n+2 qubits.
@@ -222,19 +221,18 @@ def add(n: int, backend: str = "pytket") -> QCircuit:
         ValueError: if n <= 0.
     """
     check_positive(n)
-    qc = QCircuit(2 * n + 2, backend=backend, name="Add")
+    qc = QCircuit(2 * n + 2, name="Add")
     c, a, b = _layout(n)
     apply_add(qc, c, a, b)
     return qc
 
 
-def un_add(n: int, backend: str = "pytket") -> QCircuit:
+def un_add(n: int) -> QCircuit:
     """
     Returns a standalone QCircuit implementing (a, a+b) → (a, b).
 
     Args:
         n:       number of qubits per value register.
-        backend: target backend, 'pytket' (default) or 'qiskit'.
 
     Returns:
         QCircuit with 2n+2 qubits.
@@ -244,20 +242,19 @@ def un_add(n: int, backend: str = "pytket") -> QCircuit:
         ValueError: if n <= 0.
     """
     check_positive(n)
-    qc = QCircuit(2 * n + 2, backend=backend, name="InvAdd")
+    qc = QCircuit(2 * n + 2, name="InvAdd")
     c, a, b = _layout(n)
     apply_un_add(qc, c, a, b)
     return qc
 
 
-def cadd(n: int, backend: str = "pytket") -> QCircuit:
+def cadd(n: int) -> QCircuit:
     """
     Returns a standalone controlled-add QCircuit.
     If ctrl=1: (c, a, b) → (c, a, a+b). Otherwise no-op.
 
     Args:
         n:       number of qubits per value register.
-        backend: target backend, 'pytket' (default) or 'qiskit'.
 
     Returns:
         QCircuit with 2n+3 qubits.
@@ -267,7 +264,7 @@ def cadd(n: int, backend: str = "pytket") -> QCircuit:
         ValueError: if n <= 0.
     """
     check_positive(n)
-    qc = QCircuit(2 * n + 3, backend=backend, name="CAdd")
+    qc = QCircuit(2 * n + 3, name="CAdd")
     ctrl = 0
     c = [1]
     a = list(range(2, n + 2))
@@ -276,14 +273,13 @@ def cadd(n: int, backend: str = "pytket") -> QCircuit:
     return qc
 
 
-def un_cadd(n: int, backend: str = "pytket") -> QCircuit:
+def un_cadd(n: int) -> QCircuit:
     """
     Returns a standalone inverse controlled-add QCircuit.
     If ctrl=1: (c, a, a+b) → (c, a, b). Otherwise no-op.
 
     Args:
         n:       number of qubits per value register.
-        backend: target backend, 'pytket' (default) or 'qiskit'.
 
     Returns:
         QCircuit with 2n+3 qubits.
@@ -293,7 +289,7 @@ def un_cadd(n: int, backend: str = "pytket") -> QCircuit:
         ValueError: if n <= 0.
     """
     check_positive(n)
-    qc = QCircuit(2 * n + 3, backend=backend, name="InvCAdd")
+    qc = QCircuit(2 * n + 3, name="InvCAdd")
     ctrl = 0
     c = [1]
     a = list(range(2, n + 2))

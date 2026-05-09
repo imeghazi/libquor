@@ -38,10 +38,10 @@ Parameter = Union[float, str]
 class Instruction:
     """A single primitive gate application."""
 
-    gate:   str
+    gate: str
     qubits: tuple[int, ...]
     params: tuple[Parameter, ...] = field(default_factory=tuple)
-    clbits: tuple[int, ...]       = field(default_factory=tuple)
+    clbits: tuple[int, ...] = field(default_factory=tuple)
 
 
 @dataclass(frozen=True)
@@ -54,8 +54,8 @@ class BoxInstruction:
         - Expand it inline  → calls flatten() before compilation.
     """
 
-    name:    str
-    qubits:  tuple[int, ...]
+    name: str
+    qubits: tuple[int, ...]
     circuit: "QCircuit"
 
 
@@ -63,10 +63,10 @@ class BoxInstruction:
 class RegisterInfo:
     """Metadata for a named register — used by compilers, not execution."""
 
-    name:  str
+    name: str
     start: int
-    size:  int
-    kind:  Literal["quantum", "classical"]
+    size: int
+    kind: Literal["quantum", "classical"]
 
 
 # ---------------------------------------------------------------------------
@@ -93,11 +93,10 @@ class QCircuit:
     """
 
     def __init__(
-        self, 
-        num_qubits: int = 0, 
-        num_clbits: int = 0, 
-        name: str = "", 
-        **kwargs
+        self,
+        num_qubits: int = 0,
+        num_clbits: int = 0,
+        name: str = "",
     ):
         """
         Args:
@@ -108,16 +107,17 @@ class QCircuit:
         """
         self.name = name
         self._instructions: list[Instruction | BoxInstruction] = []
-        self._registers:    list[RegisterInfo]                 = []
-        self._num_qubits  = 0
-        self._num_clbits  = 0
+        self._registers: list[RegisterInfo] = []
+        self._num_qubits = 0
+        self._num_clbits = 0
 
         # Create default registers if numbers are provided directly
         if num_qubits > 0:
             self.add_register("q", num_qubits, kind="quantum")
-        
+
         if num_clbits > 0:
             self.add_register("c", num_clbits, kind="classical")
+
     # ------------------------------------------------------------------
     # Register management
     # ------------------------------------------------------------------
@@ -274,7 +274,11 @@ class QCircuit:
         """Measure a single qubit into a classical bit."""
         self._instructions.append(Instruction("measure", (qubit,), (), (clbit,)))
 
-    def measure_all(self, qubits: range | list[int] | None = None, clbits: range | list[int] | None = None):
+    def measure_all(
+        self,
+        qubits: range | list[int] | None = None,
+        clbits: range | list[int] | None = None,
+    ):
         """
         Measure a set of qubits into classical bits (1-to-1 mapping).
 
@@ -286,7 +290,7 @@ class QCircuit:
             ValueError: if lengths do not match or not enough classical bits.
         """
         qs = list(qubits) if qubits is not None else list(range(self._num_qubits))
-        bs = list(clbits)  if clbits is not None else list(range(len(qs)))
+        bs = list(clbits) if clbits is not None else list(range(len(qs)))
 
         if len(qs) != len(bs):
             raise ValueError(
@@ -321,7 +325,7 @@ class QCircuit:
         self._instructions.append(
             BoxInstruction(subcircuit.name, tuple(qubits), subcircuit)
         )
-        
+
     # ------------------------------------------------------------------
     # Symbolic parameters
     # ------------------------------------------------------------------
@@ -358,7 +362,7 @@ class QCircuit:
         bound = QCircuit(name=self.name)
         bound._num_qubits = self._num_qubits
         bound._num_clbits = self._num_clbits
-        bound._registers  = list(self._registers)
+        bound._registers = list(self._registers)
 
         def _sub(p: Parameter) -> Parameter:
             return values[p] if isinstance(p, str) and p in values else p
@@ -370,7 +374,12 @@ class QCircuit:
                 )
             else:
                 bound._instructions.append(
-                    Instruction(inst.gate, inst.qubits, tuple(_sub(p) for p in inst.params), inst.clbits)
+                    Instruction(
+                        inst.gate,
+                        inst.qubits,
+                        tuple(_sub(p) for p in inst.params),
+                        inst.clbits,
+                    )
                 )
         return bound
 
@@ -393,7 +402,7 @@ class QCircuit:
         flat = QCircuit(name=self.name)
         flat._num_qubits = self._num_qubits
         flat._num_clbits = self._num_clbits
-        flat._registers  = list(self._registers)
+        flat._registers = list(self._registers)
 
         for inst in self._instructions:
             if isinstance(inst, BoxInstruction):
