@@ -18,6 +18,13 @@ qiskit = [
     "qiskit",
     "qiskit-aer",
 ]
+myqlm = [
+    "myqlm",
+]
+pennylane = [
+    "pennylane",
+    "PennyLane-Lightning",
+]
 ibm = [
     "qiskit",
     "qiskit-ibm-runtime"
@@ -27,7 +34,7 @@ matcha = [
     "qtealeaves", 
     "qiskit", 
 ]
-all = ["quantum-or-lib[qiskit,matcha,ibm]"]
+all = ["quantum-or-lib[qiskit,matcha,ibm,myqlm]"]
 
 
 

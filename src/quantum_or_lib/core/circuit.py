@@ -235,27 +235,11 @@ class QCircuit:
         Raises:
             ValueError: if not enough ancillas provided.
         """
-        n = len(controls)
-        if n == 0:
-            self.x(target)
-        elif n == 1:
-            self.cx(controls[0], target)
-        elif n == 2:
-            self.ccx(controls[0], controls[1], target)
-        else:
-            if ancillas is None or len(ancillas) < n - 2:
-                raise ValueError(
-                    f"mcx with {n} controls needs at least {n - 2} ancilla qubits."
-                )
-            # Ladder decomposition
-            self.ccx(controls[0], controls[1], ancillas[0])
-            for i in range(2, n):
-                self.ccx(controls[i], ancillas[i - 2], ancillas[i - 1])
-            self.cx(ancillas[n - 2], target)
-            # Uncompute
-            for i in range(n - 1, 1, -1):
-                self.ccx(controls[i], ancillas[i - 2], ancillas[i - 1])
-            self.ccx(controls[0], controls[1], ancillas[0])
+        all_qubits = tuple(controls) + (target,)
+        if ancillas:
+            all_qubits += tuple(ancillas)
+            
+        self._instructions.append(Instruction("mcx", all_qubits, params=(len(controls),)))
 
     # ------------------------------------------------------------------
     # Barrier and measure

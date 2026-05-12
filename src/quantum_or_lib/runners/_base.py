@@ -160,3 +160,36 @@ class BaseRunner(ABC):
         """Flatten and validate a circuit before backend translation."""
         self._check_concrete(circuit)
         return circuit.flatten()
+    
+    
+    def _decompose_mcx(self, controls, target, ancillas):
+            """
+            Returns a list of Instructions (ccx, cx) decomposing an mcx gate.
+            Uses a standard ladder decomposition.
+            """
+            n = len(controls)
+            if n == 0:
+                return [Instruction("x", (target,))]
+            if n == 1:
+                return [Instruction("cx", (controls[0], target))]
+            if n == 2:
+                return [Instruction("ccx", (controls[0], controls[1], target))]
+            
+            if not ancillas or len(ancillas) < n - 2:
+                raise ValueError(f"MCX with {n} controls requires at least {n-2} ancillas.")
+            
+            ops = []
+            # Ladder up
+            ops.append(Instruction("ccx", (controls[0], controls[1], ancillas[0])))
+            for i in range(2, n):
+                ops.append(Instruction("ccx", (controls[i], ancillas[i - 2], ancillas[i - 1])))
+            
+            # Target flip
+            ops.append(Instruction("cx", (ancillas[n - 2], target)))
+            
+            # Ladder down (uncompute)
+            for i in range(n - 1, 1, -1):
+                ops.append(Instruction("ccx", (controls[i], ancillas[i - 2], ancillas[i - 1])))
+            ops.append(Instruction("ccx", (controls[0], controls[1], ancillas[0])))
+            
+            return ops

@@ -106,7 +106,6 @@ class FVQE(BaseAlgorithm):
         if num_shots <= 0:
             raise ValueError(f"num_shots must be positive, got {num_shots}.")
 
-        # Correction de la logique des booléens d'affichage
         show_silent = output_level == OutputLevel.SILENT
         show_verbose = output_level in (OutputLevel.VERBOSE, OutputLevel.DEBUG)
         show_debug = output_level == OutputLevel.DEBUG
@@ -290,9 +289,9 @@ class FVQE(BaseAlgorithm):
 
         qc = state_prep()
         self.ansatz(qc, theta, n, p)
-        qc.measure(
-            list(range(decision_qubits)),
-            list(range(decision_qubits)),
+        qc.measure_all(
+            qubits=range(decision_qubits),
+            clbits=range(decision_qubits),
         )
         return qc
 

@@ -18,5 +18,9 @@ from quantum_or_lib.runners.aer_runner import AerRunner
 from quantum_or_lib.runners.ibm_runner import IBMRunner
 from quantum_or_lib.runners.matcha_runner import MatchaRunner
 from quantum_or_lib.runners.numpy_runner import NumpyFastRunner
+from quantum_or_lib.runners.myqlm_runner import MyQlmRunner
+from quantum_or_lib.runners.pennylane_runner import PennyLaneRunner
 
-__all__ = ["AerRunner", "IBMRunner", "MatchaRunner", "NumpyFastRunner"]
+
+
+__all__ = ["AerRunner", "IBMRunner", "MatchaRunner", "NumpyFastRunner", "MyQlmRunner", "PennyLaneRunner"]
