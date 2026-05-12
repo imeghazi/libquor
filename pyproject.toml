@@ -6,36 +6,28 @@ build-backend = "hatchling.build"
 name = "quantum-or-lib"
 version = "0.1.0"
 description = "Quantum Operations Research Library"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "numpy",
-    "scipy",
     "tqdm",
-    "pytket",
 ]
 
 [project.optional-dependencies]
 ilp = ["pulp>=2.0"]
 qiskit = [
-    "qiskit>=1.0,<2.0",
+    "qiskit",
     "qiskit-aer",
-    "pytket-qiskit<0.67.0",
 ]
 ibm = [
-    "qiskit>=1.0,<2.0",
-    "qiskit-aer",
-    "pytket-qiskit<0.67.0",
-    "qiskit-ibm-runtime<0.33.0"
-
+    "qiskit",
+    "qiskit-ibm-runtime"
 ]
-matcha = ["qmatchatea", "qtealeaves", "qiskit>=1.0,<2.0", "pytket-qiskit<0.67.0","qiskit-ibm-runtime<0.33.0"]
-visualization = [
-    "matplotlib",
-    "networkx",
-    "seaborn",
-    "pylatexenc",
+matcha = [
+    "qmatchatea", 
+    "qtealeaves", 
+    "qiskit", 
 ]
-all = ["quantum-or-lib[qiskit,matcha,ibm,visualization]"]
+all = ["quantum-or-lib[qiskit,matcha,ibm]"]
 
 
 

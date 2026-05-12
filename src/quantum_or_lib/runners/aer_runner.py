@@ -66,11 +66,9 @@ class AerRunner(BaseRunner):
             return p
 
         for inst in circuit.instructions:
-            # Resolve parameters (mix of floats and Qiskit Parameters)
             p_vals = [_resolve_param(p) for p in inst.params]
             q_args = inst.qubits
             
-            # Map the gates
             gate = inst.gate
             if gate == "h": native_qc.h(*q_args)
             elif gate == "x": native_qc.x(*q_args)
@@ -97,13 +95,10 @@ class AerRunner(BaseRunner):
     def compile(self, circuit: QCircuit) -> CompiledCircuit:
         from qiskit import transpile
         
-        # Flatten the IR but KEEP symbols (do not check for concrete values)
         flat_circuit = circuit.flatten()
         
-        # Translate to Qiskit with Parameters
         native_qc, param_map = self._to_backend(flat_circuit)
         
-        # Transpile once for the Aer Backend
         transpiled_qc = transpile(native_qc, self.backend)
         
         return CompiledCircuit(native=transpiled_qc, param_map=param_map)
@@ -112,16 +107,13 @@ class AerRunner(BaseRunner):
         self, compiled: CompiledCircuit, params: dict[str, float], shots: int
     ) -> dict[str, int]:
         
-        # Map our string keys to the actual Qiskit Parameter objects
         qiskit_bindings = {
             compiled.param_map[name]: value 
             for name, value in params.items()
         }
         
-        # Assign values (creates a new concrete circuit internally very fast)
         bound_qc = compiled.native.assign_parameters(qiskit_bindings)
         
-        # Execute
         job = self.backend.run(bound_qc, shots=shots)
         return job.result().get_counts()
 
@@ -135,10 +127,8 @@ class AerRunner(BaseRunner):
 
         from qiskit import transpile
 
-        # _prepare handles flattening and ensures NO symbolic parameters exist
         flat_circuit = self._prepare(circuit)
         
-        # _to_backend returns a map we don't need here, because it's concrete
         native_qc, _ = self._to_backend(flat_circuit)
         
         transpiled = transpile(native_qc, self.backend)
@@ -148,14 +138,12 @@ class AerRunner(BaseRunner):
 
     def expectation_value(self, circuit: QCircuit, hamiltonian: list) -> float:
         if self.use_shots_for_expval:
-            # Assuming the circuit already has measurements appended 
             counts = self.execute(circuit, shots=8192)
             return expectation_from_counts(counts, hamiltonian)
 
         from qiskit.primitives import StatevectorEstimator
         from qiskit import transpile
 
-        # Ensure concrete before passing to exact estimator
         flat_circuit = self._prepare(circuit)
         native_qc, _ = self._to_backend(flat_circuit)
         transpiled = transpile(native_qc, self.backend)
