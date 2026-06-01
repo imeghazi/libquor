@@ -235,6 +235,9 @@ class Benchmark:
                             f"cost={record['best_cost']:.4f} | "
                             f"time={record['time_to_solution']:.2f}s"
                         )
+                        
+            self._print_instance_summary(instance_id, optimal_cost)
+
 
         # Final CSV export
         df = records_to_dataframe(self._all_records)
@@ -249,6 +252,8 @@ class Benchmark:
         print(f"  Parquet    : {self._parquet_path}")
         print(f"  CSV        : {self._csv_path}")
         print(f"{'=' * 60}\n")
+
+        self._print_summary(df)
 
         return df
 
@@ -379,9 +384,7 @@ class Benchmark:
                 if show_verbose
                 else OutputLevel.COMPACT,
             )
-            optimal = float(result["objective"])
-            if show_verbose:
-                tqdm.write(f"  ILP optimal cost: {optimal}")
+            optimal = float(result["cost"])
             return optimal
         except Exception as e:
             tqdm.write(f"  Warning: ILP failed — {e}. Continuing without ground truth.")
@@ -455,3 +458,97 @@ class Benchmark:
             ]
         )
         csv_df.write_csv(self._csv_path)
+        
+    def _print_instance_summary(self, instance_id: str, optimal_cost: Optional[float]):
+        """Prints a quick per-algorithm summary for the just-completed instance."""
+        instance_records = [r for r in self._all_records if r["instance_id"] == instance_id]
+
+        algo_names = sorted({r["algorithm"] for r in instance_records})
+        has_optimal = optimal_cost is not None
+
+        col_w, num_w = 20, 10
+        headers = ["Algorithm", "Best cost", "Mean cost", "Std", "Mean time (s)"]
+        if has_optimal:
+            headers.append("Gap (%)")
+
+        print(f"\n  ── Instance: {instance_id} ──")
+        print(f"  {'Algorithm':<{col_w}}" + "".join(f"  {h:>{num_w}}" for h in headers[1:]))
+        print(f"  {'─' * (col_w + len(headers[1:]) * (num_w + 2))}")
+
+        for algo in algo_names:
+            runs = [r["best_cost"] for r in instance_records if r["algorithm"] == algo]
+            times = [r["time_to_solution"] for r in instance_records if r["algorithm"] == algo]
+
+            best = min(runs)
+            mean = sum(runs) / len(runs)
+            std  = (sum((x - mean) ** 2 for x in runs) / len(runs)) ** 0.5
+            mean_t = sum(times) / len(times)
+
+            row = (
+                f"  {algo:<{col_w}}"
+                f"  {best:>{num_w}.4f}"
+                f"  {mean:>{num_w}.4f}"
+                f"  {std:>{num_w}.4f}"
+                f"  {mean_t:>{num_w}.2f}"
+            )
+            if has_optimal and optimal_cost != 0:
+                gap = (mean - optimal_cost) / abs(optimal_cost) * 100
+                row += f"  {gap:>{num_w}.2f}"
+
+            tqdm.write(row)
+
+        tqdm.write("")
+        
+    def _print_summary(self, df: pl.DataFrame):
+        """
+        Prints a per-algorithm performance summary table.
+        """
+        algo_names = df["algorithm"].unique().sort().to_list()
+        has_optimal = "optimal_cost" in df.columns and df["optimal_cost"].drop_nulls().len() > 0
+
+        col_w = 22
+        num_w = 11
+
+        headers = ["Algorithm", "Best cost", "Mean cost", "Std", "Mean time (s)"]
+        if has_optimal:
+            headers.append("Gap (%)")
+
+        divider = "─" * (col_w + len(headers[1:]) * (num_w + 2))
+
+        print(f"\n{'=' * len(divider)}")
+        print("  Results summary")
+        print(f"{'=' * len(divider)}")
+        print(
+            f"{'Algorithm':<{col_w}}"
+            + "".join(f"  {h:>{num_w}}" for h in headers[1:])
+        )
+        print(divider)
+
+        for algo in algo_names:
+            sub = df.filter(pl.col("algorithm") == algo)
+            best_cost   = sub["best_cost"].min()
+            mean_cost   = sub["best_cost"].mean()
+            std_cost    = sub["best_cost"].std()
+            mean_time   = sub["time_to_solution"].mean()
+
+            row = (
+                f"{algo:<{col_w}}"
+                f"  {best_cost:>{num_w}.4f}"
+                f"  {mean_cost:>{num_w}.4f}"
+                f"  {std_cost:>{num_w}.4f}"
+                f"  {mean_time:>{num_w}.2f}"
+            )
+
+            if has_optimal:
+                optimal = sub["optimal_cost"].drop_nulls()[0]
+                gap = (mean_cost - optimal) / abs(optimal) * 100 if optimal != 0 else float("nan")
+                row += f"  {gap:>{num_w}.2f}"
+
+            print(row)
+
+        print(divider)
+        print(f"  Runs per algo : {df.height // len(algo_names)}")
+        print(f"  Instances     : {df['instance_id'].n_unique()}")
+        if has_optimal:
+            print(f"  Optimal cost  : {df['optimal_cost'].drop_nulls()[0]:.4f}")
+        print(f"{'=' * len(divider)}\n")
