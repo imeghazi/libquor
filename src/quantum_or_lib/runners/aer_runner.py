@@ -63,7 +63,15 @@ class AerRunner(BaseRunner):
                 if p not in param_map:
                     param_map[p] = Parameter(p)
                 return param_map[p]
+                
+            if isinstance(p, tuple) and len(p) == 2:
+                name, coeff = p
+                if name not in param_map:
+                    param_map[name] = Parameter(name)
+                return param_map[name] * coeff
+                
             return p
+        
 
         for inst in circuit.instructions:
             p_vals = [_resolve_param(p) for p in inst.params]
@@ -116,7 +124,31 @@ class AerRunner(BaseRunner):
         bound_qc = compiled.native.assign_parameters(qiskit_bindings)
         
         job = self.backend.run(bound_qc, shots=shots)
-        return job.result().get_counts()
+        raw_counts = job.result().get_counts()
+        return {k[::-1]: v for k, v in raw_counts.items()}
+    
+    def expectation_value_compiled(
+        self, compiled: CompiledCircuit, params: dict[str, float], hamiltonian: list
+    ) -> float:
+        if self.use_shots_for_expval:
+            counts = self.execute_compiled(compiled, params, shots=8192)
+            return expectation_from_counts(counts, hamiltonian)
+
+        from qiskit.primitives import StatevectorEstimator
+
+        qiskit_bindings = {
+            compiled.param_map[name]: value 
+            for name, value in params.items()
+        }
+        
+        bound_qc = compiled.native.assign_parameters(qiskit_bindings)
+        operator = to_sparse_pauli_op(hamiltonian)
+        
+        estimator = StatevectorEstimator()
+        job = estimator.run([(bound_qc, operator)])
+        result = job.result()
+
+        return float(result[0].data.evs)
 
     # ------------------------------------------------------------------
     # Standard Execution Flow (For Grover, etc.)
@@ -135,7 +167,8 @@ class AerRunner(BaseRunner):
         transpiled = transpile(native_qc, self.backend)
         job = self.backend.run(transpiled, shots=shots)
         
-        return job.result().get_counts()
+        raw_counts = job.result().get_counts()
+        return {k[::-1]: v for k, v in raw_counts.items()} 
 
     def expectation_value(self, circuit: QCircuit, hamiltonian: list) -> float:
         if self.use_shots_for_expval:

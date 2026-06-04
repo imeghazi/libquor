@@ -117,7 +117,7 @@ class NumpyFastRunner(BaseRunner):
 
             elif inst.gate == "cx":
                 state = self._apply_multicontrolled_x(
-                    [inst.qubits[0], inst.qubits[1]], state, num_qubits
+                    [inst.qubits[0]], inst.qubits[1], state, num_qubits
                 )
 
             elif inst.gate == "ccx":

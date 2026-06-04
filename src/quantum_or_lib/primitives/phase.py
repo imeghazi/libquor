@@ -5,13 +5,13 @@ Phase rotation primitives used in QAOA cost operators.
 All angles in RADIANS.
 """
 
-from quantum_or_lib.core.circuit import QCircuit
+from quantum_or_lib.core.circuit import QCircuit, Parameter
 
 
 def z_i(
     circuit: QCircuit,
     angle: float,
-    gamma: float,
+    gamma: Parameter,
     norm_coef: float,
     q_1,
     q_2=None,
@@ -28,7 +28,12 @@ def z_i(
     angle, gamma, norm_coef: floats, combined as: 2 * angle * gamma * norm_coef
     All angles in RADIANS.
     """
-    effective_angle = angle * gamma * norm_coef * 2
+    scalar = angle * norm_coef * 2
+
+    if isinstance(gamma, str):
+        effective_angle = (gamma, scalar)
+    else:
+        effective_angle = gamma * scalar
 
     if q_2 is None and q_3 is None:
         circuit.rz(effective_angle, q_1)

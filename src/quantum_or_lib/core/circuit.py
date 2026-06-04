@@ -25,8 +25,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal, Union
 
-# A parameter is either a concrete float or a symbolic name (e.g. "theta_0")
-Parameter = Union[float, str]
+# A parameter is either a concrete float or a symbolic name (e.g. "theta_0") or a symbolic name and its associated coefficient
+Parameter = Union[float, str, tuple[str, float]]
 
 
 # ---------------------------------------------------------------------------
@@ -349,7 +349,11 @@ class QCircuit:
         bound._registers = list(self._registers)
 
         def _sub(p: Parameter) -> Parameter:
-            return values[p] if isinstance(p, str) and p in values else p
+            if isinstance(p, str) and p in values:
+                return values[p]
+            elif isinstance(p, tuple) and p[0] in values:
+                return values[p[0]] * p[1]
+            return p
 
         for inst in self._instructions:
             if isinstance(inst, BoxInstruction):

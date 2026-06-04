@@ -209,7 +209,8 @@ class IBMRunner(BaseRunner):
 
         counts_raw = result[0].data
         reg_name = list(counts_raw.keys())[0]
-        return counts_raw[reg_name].get_counts()
+        raw_counts = counts_raw[reg_name].get_counts()
+        return {k[::-1]: v for k, v in raw_counts.items()}
 
     def execute(self, circuit: QCircuit, shots: int) -> dict[str, int]:
         if shots <= 0:
@@ -230,7 +231,8 @@ class IBMRunner(BaseRunner):
 
         counts_raw = result[0].data
         reg_name = list(counts_raw.keys())[0]
-        return counts_raw[reg_name].get_counts()
+        raw_counts = counts_raw[reg_name].get_counts()
+        return {k[::-1]: v for k, v in raw_counts.items()}
 
     def expectation_value(self, circuit: QCircuit, hamiltonian: list) -> float:
         from qiskit_ibm_runtime import EstimatorV2 as Estimator

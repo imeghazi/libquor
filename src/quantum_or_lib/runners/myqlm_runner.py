@@ -143,11 +143,8 @@ class MyQlmRunner(BaseRunner):
         """
         counts = {}
         for sample in result:
-
             state_str = str(sample.state).replace("|", "").replace(">", "")
-            
-            state_str = state_str.zfill(num_qubits)
-            
+            state_str = state_str.zfill(num_qubits)[::-1]
             counts[state_str] = int(sample.count) if hasattr(sample, 'count') else 1
             
         return counts

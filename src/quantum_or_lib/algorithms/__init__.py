@@ -14,8 +14,8 @@ All algorithms return an OptimizationResult containing:
 """
 
 #from quantum_or_lib.algorithms.grover import Grover
-#from quantum_or_lib.algorithms.qaoa import QAOA
-#from quantum_or_lib.algorithms.vqe import VQE
+from quantum_or_lib.algorithms.qaoa import QAOA
+from quantum_or_lib.algorithms.vqe import VQE
 from quantum_or_lib.algorithms.fvqe import FVQE
 from quantum_or_lib.algorithms._result import OptimizationResult
 
