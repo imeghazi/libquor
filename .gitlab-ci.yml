@@ -4,9 +4,8 @@ pages:
   stage: deploy
   script:
     - pip install mkdocs-material mkdocstrings[python]
-    
+    - pip install mkdocs-gen-files mkdocs-literate-nav mkdocs-section-index
     - pip install .
-    
     - mkdocs build -d public
   
   artifacts:
