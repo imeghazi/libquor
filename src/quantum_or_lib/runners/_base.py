@@ -142,10 +142,12 @@ class BaseRunner(ABC):
             f"{type(self).__name__} does not implement execute_compiled(). "
             "Override this method to support pre-transpiled parametric circuits."
         )
+        
+    def expectation_value_compiled():
+        pass
 
     # ------------------------------------------------------------------
     # Shared helpers
-    # ------------------------------------------------------------------
 
     def _check_concrete(self, circuit: QCircuit):
         """Raise if circuit has unbound symbolic parameters."""
@@ -160,3 +162,74 @@ class BaseRunner(ABC):
         """Flatten and validate a circuit before backend translation."""
         self._check_concrete(circuit)
         return circuit.flatten()
+    
+    
+    def _decompose_mcx(self, controls, target, ancillas):
+            """
+            Returns a list of Instructions (ccx, cx) decomposing an mcx gate.
+            Uses a standard ladder decomposition.
+            """
+            n = len(controls)
+            if n == 0:
+                return [Instruction("x", (target,))]
+            if n == 1:
+                return [Instruction("cx", (controls[0], target))]
+            if n == 2:
+                return [Instruction("ccx", (controls[0], controls[1], target))]
+            
+            if not ancillas or len(ancillas) < n - 2:
+                raise ValueError(f"MCX with {n} controls requires at least {n-2} ancillas.")
+            
+            ops = []
+            # Ladder up
+            ops.append(Instruction("ccx", (controls[0], controls[1], ancillas[0])))
+            for i in range(2, n):
+                ops.append(Instruction("ccx", (controls[i], ancillas[i - 2], ancillas[i - 1])))
+            
+            # Target flip
+            ops.append(Instruction("cx", (ancillas[n - 2], target)))
+            
+            # Ladder down (uncompute)
+            for i in range(n - 1, 1, -1):
+                ops.append(Instruction("ccx", (controls[i], ancillas[i - 2], ancillas[i - 1])))
+            ops.append(Instruction("ccx", (controls[0], controls[1], ancillas[0])))
+            
+            return ops
+        
+    def _resolve_symbolic_param(self, p: Any, param_map: dict, create_var_fn: callable) -> Any:
+        """
+        Resolves a parameter into a backend-specific symbolic variable.
+        Handles both strings ("gamma_0") and tuples (("gamma_0", 2.0)).
+        
+        Args:
+            p: The parameter to resolve.
+            param_map: Dictionary tracking already created variables.
+            create_var_fn: A lambda/function that takes a string name and returns 
+                           a backend-specific symbolic variable.
+        """
+        if isinstance(p, str):
+            if p not in param_map:
+                param_map[p] = create_var_fn(p)
+            return param_map[p]
+            
+        if isinstance(p, tuple) and len(p) == 2:
+            name, coeff = p
+            if name not in param_map:
+                param_map[name] = create_var_fn(name)
+            return param_map[name] * coeff
+            
+        return p
+
+    def _resolve_numeric_param(self, p: Any, bound_params: dict[str, float]) -> float:
+        """
+        Resolves a parameter into a pure float based on bound values.
+        Used by backends without native symbolic variables (Numpy, PennyLane).
+        """
+        if isinstance(p, str):
+            return bound_params[p]
+            
+        if isinstance(p, tuple) and len(p) == 2:
+            name, coeff = p
+            return bound_params[name] * coeff
+            
+        return float(p)

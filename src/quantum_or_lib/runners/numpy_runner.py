@@ -1,7 +1,7 @@
 import numpy as np
 from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit
+from quantum_or_lib.runners._hamiltonian import expectation_from_counts
 from quantum_or_lib.core.circuit import QCircuit
-
 
 class NumpyFastRunner(BaseRunner):
     """
@@ -38,6 +38,7 @@ class NumpyFastRunner(BaseRunner):
     # Core Engine Logic
     # ------------------------------------------------------------------
 
+   
     def _simulate_statevector(self, flat_circuit: QCircuit, params: dict[str, float]):
         num_qubits = flat_circuit.num_qubits
 
@@ -48,7 +49,10 @@ class NumpyFastRunner(BaseRunner):
             if inst.gate == "measure" or inst.gate == "barrier":
                 continue
 
-            p_vals = [params[p] if isinstance(p, str) else p for p in inst.params]
+            p_vals = [
+                self._resolve_numeric_param(p, params) 
+                for p in inst.params
+            ]
 
             if inst.gate == "rx":
                 theta = p_vals[0]
@@ -117,7 +121,7 @@ class NumpyFastRunner(BaseRunner):
 
             elif inst.gate == "cx":
                 state = self._apply_multicontrolled_x(
-                    [inst.qubits[0], inst.qubits[1]], state, num_qubits
+                    [inst.qubits[0]], inst.qubits[1], state, num_qubits
                 )
 
             elif inst.gate == "ccx":
@@ -172,7 +176,11 @@ class NumpyFastRunner(BaseRunner):
             if inst.gate == "measure" or inst.gate == "barrier":
                 continue
 
-            p_vals = [params[p] if isinstance(p, str) else p for p in inst.params]
+            p_vals = [
+                self._resolve_numeric_param(p, params) 
+                for p in inst.params
+            ]
+            
             if inst.gate == "rx":
                 theta = p_vals[0]
                 matrix = np.array(
@@ -285,8 +293,40 @@ class NumpyFastRunner(BaseRunner):
             for out, c in zip(outcomes, counts_arr)
         }
 
-    def expectation_value(self, circuit, hamiltonian):
-        pass
+    def expectation_value(self, circuit: QCircuit, hamiltonian: list) -> float:
+        compiled = self.compile(circuit)
+        return self.expectation_value_compiled(compiled, {}, hamiltonian)
+
+    def expectation_value_compiled(
+        self, compiled: CompiledCircuit, params: dict[str, float], hamiltonian: list
+    ) -> float:
+        num_qubits = compiled.native.num_qubits
+
+        if self._is_product_state(compiled.native):
+            counts = self._simulate_density(compiled.native, shots=8192, params=params)
+            return expectation_from_counts(counts, hamiltonian)
+
+        state = self._simulate_statevector(compiled.native, params)
+        exp_val = 0.0
+
+        X = np.array([[0, 1], [1, 0]], dtype=np.complex128)
+        Y = np.array([[0, -1j], [1j, 0]], dtype=np.complex128)
+        Z = np.array([[1, 0], [0, -1]], dtype=np.complex128)
+
+        for coef, pauli_str in hamiltonian:
+            temp_state = state.copy().reshape([2] * num_qubits)
+            for q, char in enumerate(pauli_str):
+                if char == "X":
+                    temp_state = self._apply_1q_tensor(X, q, temp_state, num_qubits)
+                elif char == "Y":
+                    temp_state = self._apply_1q_tensor(Y, q, temp_state, num_qubits)
+                elif char == "Z":
+                    temp_state = self._apply_1q_tensor(Z, q, temp_state, num_qubits)
+            
+            overlap = np.vdot(state, temp_state.ravel())
+            exp_val += coef * np.real(overlap)
+            
+        return exp_val
 
     def _is_product_state(self, flat_circuit: QCircuit):
         for inst in flat_circuit.instructions:

@@ -25,8 +25,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal, Union
 
-# A parameter is either a concrete float or a symbolic name (e.g. "theta_0")
-Parameter = Union[float, str]
+# A parameter is either a concrete float or a symbolic name (e.g. "theta_0") or a symbolic name and its associated coefficient
+Parameter = Union[float, str, tuple[str, float]]
 
 
 # ---------------------------------------------------------------------------
@@ -235,27 +235,11 @@ class QCircuit:
         Raises:
             ValueError: if not enough ancillas provided.
         """
-        n = len(controls)
-        if n == 0:
-            self.x(target)
-        elif n == 1:
-            self.cx(controls[0], target)
-        elif n == 2:
-            self.ccx(controls[0], controls[1], target)
-        else:
-            if ancillas is None or len(ancillas) < n - 2:
-                raise ValueError(
-                    f"mcx with {n} controls needs at least {n - 2} ancilla qubits."
-                )
-            # Ladder decomposition
-            self.ccx(controls[0], controls[1], ancillas[0])
-            for i in range(2, n):
-                self.ccx(controls[i], ancillas[i - 2], ancillas[i - 1])
-            self.cx(ancillas[n - 2], target)
-            # Uncompute
-            for i in range(n - 1, 1, -1):
-                self.ccx(controls[i], ancillas[i - 2], ancillas[i - 1])
-            self.ccx(controls[0], controls[1], ancillas[0])
+        all_qubits = tuple(controls) + (target,)
+        if ancillas:
+            all_qubits += tuple(ancillas)
+            
+        self._instructions.append(Instruction("mcx", all_qubits, params=(len(controls),)))
 
     # ------------------------------------------------------------------
     # Barrier and measure
@@ -365,7 +349,11 @@ class QCircuit:
         bound._registers = list(self._registers)
 
         def _sub(p: Parameter) -> Parameter:
-            return values[p] if isinstance(p, str) and p in values else p
+            if isinstance(p, str) and p in values:
+                return values[p]
+            elif isinstance(p, tuple) and p[0] in values:
+                return values[p[0]] * p[1]
+            return p
 
         for inst in self._instructions:
             if isinstance(inst, BoxInstruction):

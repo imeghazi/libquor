@@ -3,30 +3,13 @@ quantum_or_lib/runners/matcha_runner.py
 
 Runner for Quantum Matcha Tea (qmatchatea) — MPS/TTN tensor network simulator.
 
-Matcha Tea accepts Qiskit circuits directly, so this runner converts
-QCircuit → Qiskit QuantumCircuit, then passes it to qmatchatea.
+Matcha Tea accepts Qiskit circuits directly. This runner converts the pure
+QCircuit IR into a Qiskit QuantumCircuit, and passes it to qmatchatea.
 
-Matcha Tea is particularly suited for circuits with low entanglement,
-where MPS compression gives significant memory and speed advantages
-over statevector simulation.
-
-Requires: qmatchatea, qtealeaves, qiskit
-
-Usage:
-
-    from quantum_or_lib.runners.matcha_runner import MatchaRunner
-    from qmatchatea import QCConvergenceParameters
-
-    runner = MatchaRunner()                              # default MPS settings
-    runner = MatchaRunner(
-        ansatz="MPS",
-        max_bond_dimension=64,
-        cut_ratio=1e-6,
-        device="/CPU:1",
-    )
+Supports pre-compiled parameterized circuits for variational algorithms.
 """
 
-from quantum_or_lib.runners._base import BaseRunner
+from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit
 from quantum_or_lib.runners._hamiltonian import expectation_from_counts
 from quantum_or_lib.core.circuit import QCircuit
 
@@ -41,9 +24,6 @@ class MatchaRunner(BaseRunner):
 
     Uses MPS (Matrix Product States) by default.
     Supports TTN (Tree Tensor Networks) via ansatz='TTN'.
-
-    Expectation values are estimated from measurement counts since
-    Matcha Tea's primary output is a probability distribution.
     """
 
     def __init__(
@@ -53,22 +33,11 @@ class MatchaRunner(BaseRunner):
         cut_ratio: float = 1e-6,
         device: str = "/CPU:1",
     ):
-        """
-        Args:
-            ansatz:             tensor network type, 'MPS' or 'TTN'.
-            max_bond_dimension: maximum bond dimension χ for MPS truncation.
-                                Higher = more accurate, more memory.
-                                Lower = faster, approximate.
-            cut_ratio:          singular value truncation threshold.
-                                Values below cut_ratio * max(sv) are discarded.
-            device:             compute device string. Examples:
-                                '/CPU:1' — single CPU core (default)
-                                '/CPU:N' — N CPU cores
-                                '/GPU:1' — GPU (requires cupy)
-
-        Raises:
-            ImportError: if qmatchatea is not installed.
-        """
+        raise NotImplementedError(
+            "MatchaRunner is not supported cause of internal issue for now "
+            "(upstream QMatchaTea incompatibility with Qiskit 1.0+)."
+        )
+        
         try:
             from qmatchatea import QCConvergenceParameters
         except ImportError:
@@ -84,98 +53,130 @@ class MatchaRunner(BaseRunner):
         self._conv_params = self._init_convergence_params()
 
     def _init_convergence_params(self):
-        """
-        Initialises qmatchatea convergence parameters.
-
-        Returns:
-            QCConvergenceParameters instance.
-        """
         from qmatchatea import QCConvergenceParameters
-
         return QCConvergenceParameters(
             max_bond_dimension=self.max_bond_dimension,
             cut_ratio=self.cut_ratio,
         )
 
-    def _run_matcha(self, circuit: QCircuit, shots: int) -> dict:
+    def _to_backend(self, circuit: QCircuit):
         """
-        Runs a circuit through Matcha Tea and returns measurement counts.
-
-        Matcha Tea accepts Qiskit circuits directly. The circuit must have
-        classical bits and measurements.
-
-        Args:
-            circuit: QCircuit to run (must use qiskit backend).
-            shots:   number of shots to sample.
-
-        Returns:
-            Dict mapping bitstring (str) to occurrence count (int).
-
-        Raises:
-            ValueError: if the circuit backend is not 'qiskit'.
+        Translates the pure QCircuit IR into a Qiskit QuantumCircuit.
         """
+        from qiskit import QuantumCircuit
+        from qiskit.circuit import Parameter
+
+        native_qc = QuantumCircuit(circuit.num_qubits, circuit.num_clbits)
+        param_map = {}
+
+
+        for inst in circuit.instructions:
+            p_vals = [
+                self._resolve_symbolic_param(p, param_map, lambda name: Parameter(name)) 
+                for p in inst.params
+            ]
+            
+            q_args = inst.qubits
+            
+            gate = inst.gate
+            if gate == "h": native_qc.h(*q_args)
+            elif gate == "x": native_qc.x(*q_args)
+            elif gate == "y": native_qc.y(*q_args)
+            elif gate == "z": native_qc.z(*q_args)
+            elif gate == "rx": native_qc.rx(p_vals[0], *q_args)
+            elif gate == "ry": native_qc.ry(p_vals[0], *q_args)
+            elif gate == "rz": native_qc.rz(p_vals[0], *q_args)
+            elif gate == "p": native_qc.p(p_vals[0], *q_args)
+            elif gate == "cx": native_qc.cx(*q_args)
+            elif gate == "cp": native_qc.cp(p_vals[0], *q_args)
+            elif gate == "swap": native_qc.swap(*q_args)
+            elif gate == "ccx": native_qc.ccx(*q_args)
+            # TO DO MCX
+            elif gate == "cswap": native_qc.cswap(*q_args)
+            elif gate == "barrier": native_qc.barrier(*q_args)
+            elif gate == "measure": native_qc.measure(q_args[0], inst.clbits[0])
+
+        return native_qc, param_map
+
+    # ------------------------------------------------------------------
+    # The Parametric Execution Flow (For VQE/FVQE)
+    
+    def compile(self, circuit: QCircuit) -> CompiledCircuit:
+        """Compiles a symbolic circuit once for Matcha."""
+        flat_circuit = circuit.flatten()
+        native_qc, param_map = self._to_backend(flat_circuit)
+        
+        return CompiledCircuit(native=native_qc, param_map=param_map)
+
+    def execute_compiled(
+        self, compiled: CompiledCircuit, params: dict[str, float], shots: int
+    ) -> dict[str, int]:
+        """Executes a bound pre-compiled circuit on Matcha Tea."""
+        if shots <= 0:
+            raise ValueError(f"shots must be positive, got {shots}.")
+
         import qmatchatea as qtea
         import qtealeaves.observables as obs
 
-        if circuit._backend == "pytket":
-            from pytket.extensions.qiskit import tk_to_qiskit
-            qiskit_circuit = tk_to_qiskit(circuit.native())
-        elif circuit._backend == "qiskit":
-            qiskit_circuit = circuit.native()
-        else:
-            raise ValueError(f"Unsupported QCircuit backend: {circuit._backend}")
+        # Bind parameters
+        qiskit_bindings = {
+            compiled.param_map[name]: value 
+            for name, value in params.items()
+        }
+        bound_qc = compiled.native.assign_parameters(qiskit_bindings)
 
+        # Setup Observables
         observables = obs.TNObservables()
         observables += obs.TNObsProjective(num_shots=shots)
 
         result = qtea.run_simulation(
-            qiskit_circuit,
+            bound_qc,
             convergence_parameters=self._conv_params,
             observables=observables,
         )
 
         return result.measures
+    
+    def expectation_value_compiled(
+        self, compiled: CompiledCircuit, params: dict[str, float], hamiltonian: list
+    ) -> float:
+        """Estimates expectation value from counts for a compiled circuit."""
+        counts = self.execute_compiled(compiled, params, shots=8192)
+        return expectation_from_counts(counts, hamiltonian)
 
-    def execute(self, circuit: QCircuit, shots: int) -> dict:
-        """
-        Executes the circuit on Matcha Tea and returns measurement counts.
-
-        Args:
-            circuit: QCircuit to execute. Must contain measurements.
-                     Must have been created with backend='pytket' or backend='qiskit'.
-            shots:   number of shots.
-
-        Returns:
-            Dict mapping bitstring (str) to occurrence count (int).
-
-        Raises:
-            ValueError: if shots <= 0.
-        """
+    # ------------------------------------------------------------------
+    # Standard Execution Flow
+    
+    def execute(self, circuit: QCircuit, shots: int) -> dict[str, int]:
+        """Executes a concrete circuit on Matcha Tea."""
         if shots <= 0:
             raise ValueError(f"shots must be positive, got {shots}.")
 
-        return self._run_matcha(circuit, shots)
+        import qmatchatea as qtea
+        import qtealeaves.observables as obs
+
+        flat_circuit = self._prepare(circuit)
+        native_qc, _ = self._to_backend(flat_circuit)
+
+        observables = obs.TNObservables()
+        observables += obs.TNObsProjective(num_shots=shots)
+
+        result = qtea.run_simulation(
+            native_qc,
+            convergence_parameters=self._conv_params,
+            observables=observables,
+        )
+
+        return result.measures
+    
 
     def expectation_value(self, circuit: QCircuit, hamiltonian: list) -> float:
-        """
-        Estimates ⟨ψ|H|ψ⟩ from Matcha Tea measurement counts.
-
-        Uses shot-based diagonal Z estimation since Matcha Tea's primary
-        output is a probability distribution over bitstrings.
-
-        Args:
-            circuit:     QCircuit preparing the state. Must have measurements.
-            hamiltonian: list of (coefficient, pauli_str) tuples.
-
-        Returns:
-            Estimated expectation value as a float.
-        """
-        counts = self._run_matcha(circuit, shots=8192)
+        """Estimates expectation value from counts."""
+        counts = self.execute(circuit, shots=8192)
         return expectation_from_counts(counts, hamiltonian)
 
     @property
     def config(self) -> dict:
-        """Returns the current Matcha Tea configuration as a dict."""
         return {
             "ansatz": self.ansatz,
             "max_bond_dimension": self.max_bond_dimension,

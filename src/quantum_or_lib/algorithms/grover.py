@@ -220,7 +220,7 @@ class Grover(BaseAlgorithm):
         decision_qubits = self.problem.num_decision_qubits
         ancillas = self.problem.get_ancillas()
 
-        qc = QCircuit(total_qubits, decision_qubits, backend=self.problem.backend)
+        qc = QCircuit(total_qubits, decision_qubits)
         state_prep_circuit = state_prep()
         oracle = self.problem.get_grover_oracle(threshold=threshold)
 
@@ -233,7 +233,7 @@ class Grover(BaseAlgorithm):
             qc.append(oracle, list(range(total_qubits)))
             self._apply_diffuser(qc, decision_qubits, ancillas)
 
-        qc.measure(
+        qc.measure_all(
             list(range(decision_qubits)),
             list(range(decision_qubits)),
         )
