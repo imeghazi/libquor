@@ -1,0 +1,38 @@
+site_name: quantum-or-lib
+site_description: Backend-agnostic library for Quantum Operations Research
+repo_url: https://gite.lirmm.fr/quantum/quantum-or-lib
+
+theme:
+  name: material
+  color_mode: auto
+  features:
+    - navigation.tabs
+
+plugins:
+  - search
+  - mkdocstrings:
+      default_handler: python
+      handlers:
+        python:
+          paths: [src]
+  - gen-files:
+      scripts:
+        - gen_ref_pages.py
+  - literate-nav
+  - section-index
+
+nav:
+  - Home: 
+    - Overview: index.md
+    - IR architecture: guides/the_ir_pattern.md
+  - Guide:
+    - Quick Start: guides/getting_started.md
+    - Create an OR Problem: guides/build_problem.md
+    
+  - API: api/SUMMARY.md
+
+markdown_extensions:
+  - pymdownx.snippets
+  - admonition 
+  - pymdownx.details
+  - pymdownx.superfences

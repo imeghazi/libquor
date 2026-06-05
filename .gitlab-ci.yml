@@ -1,0 +1,17 @@
+image: python:3.11
+
+pages:
+  stage: deploy
+  script:
+    - pip install mkdocs-material mkdocstrings[python]
+    
+    - pip install .
+    
+    - mkdocs build -d public
+  
+  artifacts:
+    paths:
+      - public
+      
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
