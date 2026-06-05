@@ -57,15 +57,12 @@ class MyQlmRunner(BaseRunner):
 
         param_map = {}
 
-        def _resolve_param(p):
-            if isinstance(p, str):
-                if p not in param_map:
-                    param_map[p] = prog.new_var(float, p)
-                return param_map[p]
-            return p
 
         for inst in circuit.instructions:
-            p_vals = [_resolve_param(p) for p in inst.params]
+            p_vals = [
+                self._resolve_symbolic_param(p, param_map, lambda name: prog.new_var(float, name)) 
+                for p in inst.params
+            ]
             q_args = [qreg[i] for i in inst.qubits]
             
             gate = inst.gate
@@ -94,7 +91,6 @@ class MyQlmRunner(BaseRunner):
 
     # ------------------------------------------------------------------
     # The Parametric Execution Flow (For VQE/QAOA)
-    # ------------------------------------------------------------------
     
     def compile(self, circuit: QCircuit) -> CompiledCircuit:
         """
@@ -121,9 +117,33 @@ class MyQlmRunner(BaseRunner):
 
         return self._parse_counts(result, compiled.native.nbqbits)
     
+    def expectation_value_compiled(
+        self, compiled: CompiledCircuit, params: dict[str, float], hamiltonian: list
+    ) -> float:
+        """
+        Computes exact expectation value for a compiled parametric myQLM circuit.
+        """
+        from qat.core import Observable, Term
+
+        bound_circ = compiled.native.bind_variables(params)
+
+        myqlm_obs = Observable(bound_circ.nbqbits)
+        for coef, pauli_str in hamiltonian:
+            op_str = ""
+            q_indices = []
+            for i, char in enumerate(pauli_str):
+                if char != "I":
+                    op_str += char
+                    q_indices.append(i)
+            myqlm_obs.add_term(Term(coef, op_str, q_indices))
+
+        job = bound_circ.to_job(job_type="OBS", observable=myqlm_obs)
+        result = self.qpu.submit(job)
+
+        return float(result.value)
+    
     # ------------------------------------------------------------------
     # Standard Execution Flow
-    # ------------------------------------------------------------------
 
     def execute(self, circuit: QCircuit, shots: int) -> dict[str, int]:
         if shots <= 0:

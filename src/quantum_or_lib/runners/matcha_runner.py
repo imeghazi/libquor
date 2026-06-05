@@ -33,6 +33,11 @@ class MatchaRunner(BaseRunner):
         cut_ratio: float = 1e-6,
         device: str = "/CPU:1",
     ):
+        raise NotImplementedError(
+            "MatchaRunner is not supported cause of internal issue for now "
+            "(upstream QMatchaTea incompatibility with Qiskit 1.0+)."
+        )
+        
         try:
             from qmatchatea import QCConvergenceParameters
         except ImportError:
@@ -64,15 +69,13 @@ class MatchaRunner(BaseRunner):
         native_qc = QuantumCircuit(circuit.num_qubits, circuit.num_clbits)
         param_map = {}
 
-        def _resolve_param(p):
-            if isinstance(p, str):
-                if p not in param_map:
-                    param_map[p] = Parameter(p)
-                return param_map[p]
-            return p
 
         for inst in circuit.instructions:
-            p_vals = [_resolve_param(p) for p in inst.params]
+            p_vals = [
+                self._resolve_symbolic_param(p, param_map, lambda name: Parameter(name)) 
+                for p in inst.params
+            ]
+            
             q_args = inst.qubits
             
             gate = inst.gate
@@ -95,6 +98,9 @@ class MatchaRunner(BaseRunner):
 
         return native_qc, param_map
 
+    # ------------------------------------------------------------------
+    # The Parametric Execution Flow (For VQE/FVQE)
+    
     def compile(self, circuit: QCircuit) -> CompiledCircuit:
         """Compiles a symbolic circuit once for Matcha."""
         flat_circuit = circuit.flatten()
@@ -130,7 +136,17 @@ class MatchaRunner(BaseRunner):
         )
 
         return result.measures
+    
+    def expectation_value_compiled(
+        self, compiled: CompiledCircuit, params: dict[str, float], hamiltonian: list
+    ) -> float:
+        """Estimates expectation value from counts for a compiled circuit."""
+        counts = self.execute_compiled(compiled, params, shots=8192)
+        return expectation_from_counts(counts, hamiltonian)
 
+    # ------------------------------------------------------------------
+    # Standard Execution Flow
+    
     def execute(self, circuit: QCircuit, shots: int) -> dict[str, int]:
         """Executes a concrete circuit on Matcha Tea."""
         if shots <= 0:
@@ -152,6 +168,7 @@ class MatchaRunner(BaseRunner):
         )
 
         return result.measures
+    
 
     def expectation_value(self, circuit: QCircuit, hamiltonian: list) -> float:
         """Estimates expectation value from counts."""

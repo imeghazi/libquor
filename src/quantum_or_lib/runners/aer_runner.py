@@ -57,24 +57,13 @@ class AerRunner(BaseRunner):
 
         native_qc = QuantumCircuit(circuit.num_qubits, circuit.num_clbits)
         param_map = {}
-
-        def _resolve_param(p):
-            if isinstance(p, str):
-                if p not in param_map:
-                    param_map[p] = Parameter(p)
-                return param_map[p]
-                
-            if isinstance(p, tuple) and len(p) == 2:
-                name, coeff = p
-                if name not in param_map:
-                    param_map[name] = Parameter(name)
-                return param_map[name] * coeff
-                
-            return p
-        
+       
 
         for inst in circuit.instructions:
-            p_vals = [_resolve_param(p) for p in inst.params]
+            p_vals = [
+                self._resolve_symbolic_param(p, param_map, lambda name: Parameter(name)) 
+                for p in inst.params
+            ]
             q_args = inst.qubits
             
             gate = inst.gate
@@ -99,7 +88,6 @@ class AerRunner(BaseRunner):
 
     # ------------------------------------------------------------------
     # The Parametric Execution Flow (For VQE/FVQE)
-    # ------------------------------------------------------------------
 
     def compile(self, circuit: QCircuit) -> CompiledCircuit:
         from qiskit import transpile
@@ -151,8 +139,7 @@ class AerRunner(BaseRunner):
         return float(result[0].data.evs)
 
     # ------------------------------------------------------------------
-    # Standard Execution Flow (For Grover, etc.)
-    # ------------------------------------------------------------------
+    # Standard Execution Flow
 
     def execute(self, circuit: QCircuit, shots: int) -> dict[str, int]:
         if shots <= 0:

@@ -53,7 +53,7 @@ class PennyLaneRunner(BaseRunner):
                 q_args = inst.qubits
                 
                 p_vals = [
-                    kwargs_params[p] if isinstance(p, str) else p 
+                    self._resolve_numeric_param(p, kwargs_params) 
                     for p in inst.params
                 ]
                 
@@ -76,7 +76,6 @@ class PennyLaneRunner(BaseRunner):
 
     # ------------------------------------------------------------------
     # The Parametric Execution Flow (For FVQE/QAOA)
-    # ------------------------------------------------------------------
 
     def compile(self, circuit: QCircuit) -> CompiledCircuit:
         """
@@ -116,13 +115,9 @@ class PennyLaneRunner(BaseRunner):
         import pennylane as qml
         native = compiled.native
 
-        dev = qml.device(
-            self.device_name, 
-            wires=native["num_qubits"], 
-            shots=shots
-        )
+        dev = qml.device(self.device_name, wires=native["num_qubits"])
 
-        @qml.qnode(dev)
+        @qml.qnode(dev, shots=shots)
         def qnode(kwargs_params):
             native["apply_gates"](kwargs_params)
             return qml.counts(wires=native["measured_wires"])
@@ -138,10 +133,47 @@ class PennyLaneRunner(BaseRunner):
             counts[k_str] = int(count_val)
 
         return counts
+    
+    def expectation_value_compiled(
+        self, compiled: CompiledCircuit, params: dict[str, float], hamiltonian: list
+    ) -> float:
+        """
+        Computes analytical expectation value using PennyLane's Hamiltonian object
+        on a pre-compiled circuit.
+        """
+
+        import pennylane as qml
+        
+        native = compiled.native
+        coeffs = []
+        observables = []
+        
+        for coef, pauli_str in hamiltonian:
+            coeffs.append(coef)
+            obs_list = []
+            for wire, char in enumerate(pauli_str):
+                if char == "X": obs_list.append(qml.PauliX(wire))
+                elif char == "Y": obs_list.append(qml.PauliY(wire))
+                elif char == "Z": obs_list.append(qml.PauliZ(wire))
+                
+            if not obs_list:
+                obs_list.append(qml.Identity(0))
+                
+            term_obs = qml.prod(*obs_list) if len(obs_list) > 1 else obs_list[0]
+            observables.append(term_obs)
+
+        H = qml.Hamiltonian(coeffs, observables)
+        dev = qml.device(self.device_name, wires=native["num_qubits"], shots=None)
+
+        @qml.qnode(dev)
+        def expval_qnode(kwargs_params):
+            native["apply_gates"](kwargs_params)
+            return qml.expval(H)
+
+        return float(expval_qnode(params))
 
     # ------------------------------------------------------------------
     # Standard Execution Flow
-    # ------------------------------------------------------------------
 
     def execute(self, circuit: QCircuit, shots: int) -> dict[str, int]:
         if shots <= 0:
