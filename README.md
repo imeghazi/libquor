@@ -71,6 +71,17 @@ qc.rz(("gamma_0", 2.0), 3)
 
 ---
 
+## Supported Algorithms
+
+The library features distinct families of quantum algorithms tailored for Operations Research, supporting both oracle-based and variational workflows:
+
+* **Grover Minimization (Quantum Minimum Finding):** Based on the Dürr-Hoyer framework. It uses a problem-defined dynamic quantum oracle combined with low-level arithmetic operators (adders, comparators) to iteratively find the absolute minimum of an unstructured or structured classical cost function with quadratic speedup.
+* **QAOA (Quantum Approximate Optimization Algorithm):** A variational ansatz designed for combinatorial optimization problems. It alternates layers of a cost Hamiltonian (compiled automatically from a PyQUBO mathematical model into Pauli string observables) and a mixer Hamiltonian to explore the solution space.
+* **VQE (Variational Quantum Eigensolver):** A general-purpose variational algorithm that utilizes customizable, hardware-efficient or problem-inspired templates (such as the provided `ry_brickwork_ansatz`) to search for the ground state energy of problem Hamiltonians.
+* **FVQE (Filtering Variational Quantum Eigensolver):** An advanced variant of VQE optimized for combinatorial optimization and highly constrained Operations Research problems, utilizing filtering operators to improve convergence performance.
+
+---
+
 ## Installation
 
 ```bash
@@ -277,14 +288,14 @@ adder_circuit = add(n=4)
 
 Because `QCircuit` is a pure IR, you can freely inject any of these runners into your algorithms without changing your problem definitions.
 
-| Runner                                           | Notes                                                                     |
-| ------------------------------------------------ | ------------------------------------------------------------------------- |
-| `NumpyFastRunner()`                              | Bare-metal numpy tensor contractions. Hyper-fast for small circuits (<15q)|
-| `AerRunner()`                                    | Qiskit Aer exact local simulator (fully supports V2 Primitives)           |
-| `PennyLaneRunner()`                              | Xanadu's Lightning framework. Creates QNodes on the fly                   |
-| `MyQlmRunner()`                                  | Atos/Eviden myQLM exact statevector simulator                             |
-| `MatchaRunner()`                                 | QMatchaTea tensor network (Disabled due to upstream Qiskit 1.0 conflicts) |
-| `IBMRunner(token=...)`                           | Submits to IBM Quantum hardware (Least busy backend by default)           |
+| Runner | Status | Notes |
+| :--- | :--- | :--- |
+| `NumpyFastRunner()` | working | Bare-metal numpy tensor contractions. Hyper-fast for small circuits (<15q) |
+| `AerRunner()` | working | Qiskit Aer exact local simulator (fully supports V2 Primitives) |
+| `PennyLaneRunner()` | working | Xanadu's Lightning framework. Creates QNodes on the fly |
+| `MyQlmRunner()` | working | Atos/Eviden myQLM exact statevector simulator |
+| `MatchaRunner()` | disable | Quantum Matcha Tea tensor network (Disabled due to upstream Qiskit 1.0 conflicts) |
+| `IBMRunner(token=...)` | working | Submits to IBM Quantum hardware (Least busy backend by default) |
 
 ---
 
