@@ -14,9 +14,9 @@ Usage:
     algorithm = QAOA(
         problem=my_problem,
         runner=my_runner,
-        optimizer=lambda f, x0, maxiter=None: minimize(
+        optimizer=lambda f, x0, num_iterations=None: minimize(
             f, x0, method='COBYLA',
-            options={'maxiter': maxiter} if maxiter else {}
+            options={'maxiter': num_iterations} if num_iterations else {}
         ),
     )
     result = algorithm.run(p=3, num_shots=1024, output_level=OutputLevel.VERBOSE)
@@ -41,7 +41,7 @@ class QAOA(BaseAlgorithm):
         Args:
             problem:   QuantumOptimizationProblem implementing QAOAMixin.
             runner:    runner providing execute() and expectation_value().
-            optimizer: callable(objective_fn, initial_params, maxiter=None) -> result.
+            optimizer: callable(objective_fn, initial_params, num_iterations=None) -> result.
                        result.x must contain the optimal parameters.
 
         Raises:
@@ -61,7 +61,7 @@ class QAOA(BaseAlgorithm):
         num_shots: int = 1024,
         initial_params: np.ndarray = None,
         state_prep=None,
-        maxiter: int = None,
+        num_iterations: int = None,
         output_level: OutputLevel = OutputLevel.COMPACT,
     ) -> OptimizationResult:
         """
@@ -72,7 +72,7 @@ class QAOA(BaseAlgorithm):
             num_shots:      number of shots for final sampling.
             initial_params: initial gamma and beta, shape (2*p,).
             state_prep:     optional state preparation callable.
-            maxiter:        maximum optimizer calls. Used for progress bar when set.
+            num_iterations:        maximum optimizer calls. Used for progress bar when set.
             output_level:   OutputLevel.COMPACT  — progress bar only (default).
                             OutputLevel.VERBOSE  — progress bar + energy per call.
                             OutputLevel.DEBUG    — verbose + gamma, beta values.
@@ -82,16 +82,17 @@ class QAOA(BaseAlgorithm):
             energy_history, optimal_params.
 
         Raises:
-            ValueError: if p <= 0, num_shots <= 0, or maxiter <= 0.
+            ValueError: if p <= 0, num_shots <= 0, or num_iterations <= 0.
         """
         if p <= 0:
             raise ValueError(f"p must be positive, got {p}.")
         if num_shots <= 0:
             raise ValueError(f"num_shots must be positive, got {num_shots}.")
-        if maxiter is not None and maxiter <= 0:
-            raise ValueError(f"maxiter must be positive, got {maxiter}.")
+        if num_iterations is not None and num_iterations <= 0:
+            raise ValueError(f"num_iterations must be positive, got {num_iterations}.")
 
-        show_verbose = output_level != OutputLevel.COMPACT
+        show_silent = output_level == OutputLevel.SILENT
+        show_verbose = output_level in (OutputLevel.VERBOSE, OutputLevel.DEBUG)
         show_debug = output_level == OutputLevel.DEBUG
 
         if state_prep is None:
@@ -102,7 +103,7 @@ class QAOA(BaseAlgorithm):
         hamiltonian = self.problem.get_cost_hamiltonian()
         mixer = self.problem.get_mixer_hamiltonian()
         
-        if show_debug:
+        if show_debug and not show_silent:
             print(f"\n  Hamiltonian terms : {len(hamiltonian)}")
             print(f"  Mixer terms       : {len(mixer)}")
             print(f"  Qubits            : {self.problem.num_qubits}")
@@ -118,19 +119,21 @@ class QAOA(BaseAlgorithm):
             
         energy_history = []
 
-        print(f"\n[QAOA — {self.problem.name}]")
-        if show_verbose:
-            maxiter_str = str(maxiter) if maxiter is not None else "until convergence"
+        if not show_silent:
+            print(f"\n[QAOA — {self.problem.name}]")
+        if show_verbose and not show_silent:
+            num_iterations_str = str(num_iterations) if num_iterations is not None else "until convergence"
             print(
-                f"Layers: {p}  |  Params: {2 * p}  |  Shots: {num_shots}  |  Max calls: {maxiter_str}"
+                f"Layers: {p}  |  Params: {2 * p}  |  Shots: {num_shots}  |  Max calls: {num_iterations_str}"
             )
 
         pbar = tqdm(
-            total=maxiter,
+            total=num_iterations,
             desc="  Optimising",
             unit="call",
+            disable=show_silent,
             bar_format="{l_bar}{bar}| {n}/{total} calls [{elapsed}<{remaining}, {rate_fmt}]"
-            if maxiter
+            if num_iterations
             else "{l_bar}{bar}| {n} calls [{elapsed}, {rate_fmt}]",
         )
 
@@ -169,7 +172,7 @@ class QAOA(BaseAlgorithm):
             pbar.update(1)
             return energy
 
-        opt_result = self.optimizer(objective, initial_params, maxiter=maxiter)
+        opt_result = self.optimizer(objective, initial_params, maxiter=num_iterations)
         optimal_params = opt_result.x
         pbar.close()
         
@@ -182,10 +185,11 @@ class QAOA(BaseAlgorithm):
         best_bitstring = max(counts, key=counts.get)
         best_cost = energy_history[-1] if energy_history else float("inf")
 
-        print(f"\n{'─' * 50}")
-        print(f"  Best: {best_bitstring}  |  Energy: {best_cost:.4f}")
-        print(f"  Optimizer calls: {len(energy_history)}")
-        print(f"{'─' * 50}\n")
+        if not show_silent:
+            print(f"\n{'─' * 50}")
+            print(f"  Best: {best_bitstring}  |  Energy: {best_cost:.4f}")
+            print(f"  Optimizer calls: {len(energy_history)}")
+            print(f"{'─' * 50}\n")
 
         return OptimizationResult(
             best_bitstring=best_bitstring,
