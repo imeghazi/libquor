@@ -34,6 +34,7 @@ from quantum_or_lib.algorithms._result import OptimizationResult
 from quantum_or_lib.core.mixins.fvqe import FVQEMixin
 from quantum_or_lib.core.output import OutputLevel
 from quantum_or_lib.core.circuit import QCircuit
+from quantum_or_lib.core.parameter import Parameter
 
 
 class FVQE(BaseAlgorithm):
@@ -142,7 +143,8 @@ class FVQE(BaseAlgorithm):
 
         num_params = len(theta)
         symbolic_names = [f"th_{i}" for i in range(num_params)]
-        abstract_qc = self._build_circuit(state_prep, symbolic_names, n, p)
+        parameters = [Parameter(symbolic_names[i]) for i in range(num_params)]
+        abstract_qc = self._build_circuit(state_prep, parameters, n, p)
         compiled_qc = self.runner.compile(abstract_qc)
         def get_bindings(values_array):
             return {symbolic_names[j]: values_array[j] for j in range(num_params)}
@@ -156,7 +158,6 @@ class FVQE(BaseAlgorithm):
         ) as pbar:
             for iteration in range(num_iterations):
                 prev_theta = np.copy(theta)
-             
                 counts = self.runner.execute_compiled(
                     compiled_qc, 
                     get_bindings(prev_theta), 

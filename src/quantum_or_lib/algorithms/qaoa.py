@@ -29,6 +29,7 @@ from quantum_or_lib.algorithms._result import OptimizationResult
 from quantum_or_lib.core.mixins.qaoa import QAOAMixin
 from quantum_or_lib.core.output import OutputLevel
 from quantum_or_lib.core.circuit import QCircuit
+from quantum_or_lib.core.parameter import Parameter
 
 
 class QAOA(BaseAlgorithm):
@@ -205,8 +206,8 @@ class QAOA(BaseAlgorithm):
         mixer = self.problem.get_mixer_hamiltonian()
 
         for layer in range(p):
-            self._apply_cost_unitary(qc, hamiltonian, f"gamma_{layer}")
-            self._apply_mixer_unitary(qc, mixer, f"beta_{layer}")
+            self._apply_cost_unitary(qc, hamiltonian, Parameter(f"gamma_{layer}"))
+            self._apply_mixer_unitary(qc, mixer, Parameter(f"beta_{layer}"))
 
         if with_measurements:
             n = self.problem.num_decision_qubits

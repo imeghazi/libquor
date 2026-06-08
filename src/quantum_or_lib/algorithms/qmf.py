@@ -31,12 +31,12 @@ import random
 from tqdm import tqdm
 from quantum_or_lib.algorithms._base import BaseAlgorithm
 from quantum_or_lib.algorithms._result import OptimizationResult
-from quantum_or_lib.core.mixins.grover import GroverMixin
+from quantum_or_lib.core.mixins.qmf import QMFMixin
 from quantum_or_lib.core.output import OutputLevel
 from quantum_or_lib.core.circuit import QCircuit
 
 
-class Grover(BaseAlgorithm):
+class QMF(BaseAlgorithm):
     """
     Quantum Minimum Finding via the Durr-Hoyer algorithm.
 
@@ -49,18 +49,18 @@ class Grover(BaseAlgorithm):
     def __init__(self, problem, runner, feasibility_fn):
         """
         Args:
-            problem:        QuantumOptimizationProblem implementing GroverMixin.
+            problem:        QuantumOptimizationProblem implementing QMFMixin.
             runner:         runner providing execute(circuit, shots) -> counts.
             feasibility_fn: callable(bitstring: str, threshold: float) -> bool.
                             Returns True if the bitstring is a valid solution
                             strictly below the given threshold.
 
         Raises:
-            TypeError: if problem does not implement GroverMixin.
+            TypeError: if problem does not implement QMFMixin.
         """
-        if not isinstance(problem, GroverMixin):
+        if not isinstance(problem, QMFMixin):
             raise TypeError(
-                f"Grover requires the problem to implement GroverMixin "
+                f"Grover requires the problem to implement QMFMixin "
                 f"(get_grover_oracle). Got {type(problem).__name__}."
             )
         super().__init__(problem, runner)
@@ -170,9 +170,9 @@ class Grover(BaseAlgorithm):
                     energy_history.append(best_cost)
                     improved = True
 
-                    pbar.set_postfix(status=f"✓ cost={cost:.4f}")
+                    pbar.set_postfix(status=f" cost={cost:.4f}")
                     pbar.close()
-                    print(f"  ✓ Improvement: {candidate}  cost={cost:.4f}")
+                    print(f"  Done. Improvement: {candidate}  cost={cost:.4f}")
                     break
                 else:
                     if show_verbose:
