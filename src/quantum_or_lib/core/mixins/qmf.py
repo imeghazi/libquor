@@ -18,10 +18,9 @@ Example:
 
 from abc import ABC, abstractmethod
 from quantum_or_lib.core.circuit import QCircuit
-from quantum_or_lib.core.circuit import _Qubit
 
 
-class GroverMixin(ABC):
+class QMFMixin(ABC):
     """
     Interface for problems that support Grover search or quantum minimum finding.
 
@@ -31,7 +30,7 @@ class GroverMixin(ABC):
     """
 
     @property
-    def phase_flip_qubit(self) -> _Qubit:
+    def phase_flip_qubit(self) -> int:
         """
         Return the default qubit used for phase flip.
 

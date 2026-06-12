@@ -24,11 +24,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Literal, Union
-
-# A parameter is either a concrete float or a symbolic name (e.g. "theta_0") or a symbolic name and its associated coefficient
-Parameter = Union[float, str, tuple[str, float]]
-
-
+from quantum_or_lib.core.parameter import Parameter
 # ---------------------------------------------------------------------------
 # IR primitives
 # ---------------------------------------------------------------------------

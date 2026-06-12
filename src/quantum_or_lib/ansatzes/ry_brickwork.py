@@ -19,6 +19,7 @@ Public API:
 
 import numpy as np
 from quantum_or_lib.core.circuit import QCircuit
+from quantum_or_lib.core.circuit import Parameter
 
 
 def ry_brickwork_ansatz(

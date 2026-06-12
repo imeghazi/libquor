@@ -196,40 +196,48 @@ class BaseRunner(ABC):
             
             return ops
         
-    def _resolve_symbolic_param(self, p: Any, param_map: dict, create_var_fn: callable) -> Any:
-        """
-        Resolves a parameter into a backend-specific symbolic variable.
-        Handles both strings ("gamma_0") and tuples (("gamma_0", 2.0)).
-        
-        Args:
-            p: The parameter to resolve.
-            param_map: Dictionary tracking already created variables.
-            create_var_fn: A lambda/function that takes a string name and returns 
-                           a backend-specific symbolic variable.
-        """
-        if isinstance(p, str):
-            if p not in param_map:
-                param_map[p] = create_var_fn(p)
-            return param_map[p]
-            
-        if isinstance(p, tuple) and len(p) == 2:
-            name, coeff = p
-            if name not in param_map:
-                param_map[name] = create_var_fn(name)
-            return param_map[name] * coeff
-            
-        return p
-
     def _resolve_numeric_param(self, p: Any, bound_params: dict[str, float]) -> float:
         """
         Resolves a parameter into a pure float based on bound values.
         Used by backends without native symbolic variables (Numpy, PennyLane).
         """
-        if isinstance(p, str):
-            return bound_params[p]
-            
-        if isinstance(p, tuple) and len(p) == 2:
-            name, coeff = p
-            return bound_params[name] * coeff
-            
+        if hasattr(p, "bind"):
+            return float(p.bind(bound_params))
+        
         return float(p)
+
+    def _resolve_symbolic_param(self, p: Any, param_map: dict, create_var_fn: callable) -> Any:
+        """
+        Translates our custom Parameter AST into backend-specific symbolic expressions 
+        (like Qiskit's ParameterExpression).
+        """
+        if isinstance(p, (int, float)):
+            return float(p)
+
+        if type(p).__name__ != "Parameter":
+            raise TypeError(f"Expected numeric value or Parameter instance, got {type(p)}")
+
+        def traverse_and_build(node):
+            node_type = type(node).__name__
+            
+            if node_type == "_Const":
+                return node.value
+            
+            if node_type == "_Symbol":
+                if node.name not in param_map:
+                    param_map[node.name] = create_var_fn(node.name)
+                return param_map[node.name]
+            
+            left_val = traverse_and_build(node.left._node)
+            
+            if node.op == "neg":
+                return -left_val
+                
+            right_val = traverse_and_build(node.right._node)
+            
+            if node.op == "add": return left_val + right_val
+            if node.op == "sub": return left_val - right_val
+            if node.op == "mul": return left_val * right_val
+            if node.op == "div": return left_val / right_val
+
+        return traverse_and_build(p._node)
