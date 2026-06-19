@@ -3,27 +3,19 @@ from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit
 from quantum_or_lib.runners._hamiltonian import expectation_from_counts
 from quantum_or_lib.core.circuit import QCircuit
 
+
 class NumpyFastRunner(BaseRunner):
     """
     Bare-metal statevector simulator using numpy tensor contractions.
     Hyper-optimized for small parametric circuits (<15 qubits).
     """
 
-    def _to_backend(self, circuit: QCircuit):
-        return circuit.flatten()
-
-    def execute(self, circuit: QCircuit, shots: int) -> dict[str, int]:
-        flat_circuit = self._prepare(circuit)
-        if self._is_product_state(flat_circuit):
-            return self._simulate_density(circuit, shots, {})
-        else:
-            state = self._simulate_statevector(flat_circuit, {})
-            return self._sample(state, flat_circuit, shots)
-
     def compile(self, circuit: QCircuit) -> CompiledCircuit:
-        flat_circuit = circuit.flatten()
+        flat = self._prepare(circuit)
+        self._check_qubit_limit(flat, max_qubits=31)
+        self._check_concrete(flat)
         param_map = {p: p for p in circuit.parameters()}
-        return CompiledCircuit(native=flat_circuit, param_map=param_map)
+        return CompiledCircuit(native=flat, param_map=param_map)
 
     def execute_compiled(
         self, compiled: CompiledCircuit, params: dict[str, float], shots: int
@@ -38,10 +30,8 @@ class NumpyFastRunner(BaseRunner):
     # Core Engine Logic
     # ------------------------------------------------------------------
 
-   
     def _simulate_statevector(self, flat_circuit: QCircuit, params: dict[str, float]):
         num_qubits = flat_circuit.num_qubits
-
         state = np.zeros([2] * num_qubits, dtype=np.complex128)
         state.ravel()[0] = 1.0
 
@@ -49,10 +39,7 @@ class NumpyFastRunner(BaseRunner):
             if inst.gate == "measure" or inst.gate == "barrier":
                 continue
 
-            p_vals = [
-                self._resolve_numeric_param(p, params) 
-                for p in inst.params
-            ]
+            p_vals = [self._resolve_numeric_param(p, params) for p in inst.params]
 
             if inst.gate == "rx":
                 theta = p_vals[0]
@@ -176,11 +163,8 @@ class NumpyFastRunner(BaseRunner):
             if inst.gate == "measure" or inst.gate == "barrier":
                 continue
 
-            p_vals = [
-                self._resolve_numeric_param(p, params) 
-                for p in inst.params
-            ]
-            
+            p_vals = [self._resolve_numeric_param(p, params) for p in inst.params]
+
             if inst.gate == "rx":
                 theta = p_vals[0]
                 matrix = np.array(
@@ -322,10 +306,10 @@ class NumpyFastRunner(BaseRunner):
                     temp_state = self._apply_1q_tensor(Y, q, temp_state, num_qubits)
                 elif char == "Z":
                     temp_state = self._apply_1q_tensor(Z, q, temp_state, num_qubits)
-            
+
             overlap = np.vdot(state, temp_state.ravel())
             exp_val += coef * np.real(overlap)
-            
+
         return exp_val
 
     def _is_product_state(self, flat_circuit: QCircuit):

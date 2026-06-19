@@ -3,7 +3,7 @@ quantum_or_lib/runners/myqlm_runner.py
 
 Runner for Atos/Eviden myQLM framework.
 
-Uses myQLM's local QPUs (PyLinalg by default) to execute circuits and 
+Uses myQLM's local QPUs (PyLinalg by default) to execute circuits and
 compute expectation values. Fully supports parametric compilation for VQE/QAOA.
 """
 
@@ -14,14 +14,26 @@ from quantum_or_lib.core.circuit import QCircuit
 class MyQlmRunner(BaseRunner):
     """
     myQLM simulator runner.
+
+    Translates the QCircuit IR into myQLM Programs, compiles them into native
+    myQLM circuits, and submits jobs to a local QPU. Symbolic parameters are
+    preserved as myQLM variables for variational re-execution without recompilation.
+
+    Args:
+        qpu_name: Name of the myQLM QPU to use. Defaults to ``"PyLinalg"``,
+                  the exact statevector simulator. Any QPU name accepted by
+                  ``qat.qpus`` can be passed.
+
+    Raises:
+        ImportError: if ``myqlm`` is not installed.
+
+    Example:
+        runner = MyQlmRunner()
+        compiled = runner.compile(circuit)
+        counts = runner.execute_compiled(compiled, {"theta": 0.5}, shots=1024)
     """
 
     def __init__(self, qpu_name: str = "PyLinalg"):
-        """
-        Args:
-            qpu_name: Name of the myQLM simulator to use.
-                      'PyLinalg' is the default exact statevector simulator.
-        """
         try:
             import qat.lang.AQASM as qlm
             from qat.qpus import get_default_qpu
@@ -34,38 +46,60 @@ class MyQlmRunner(BaseRunner):
         self.qpu_name = qpu_name
         self.qpu = self._init_qpu(qpu_name)
 
-    def _init_qpu(self, qpu_name: str):
-        import qat.qpus
+    def _init_qpu(self, qpu_name: str) -> object:
+        """
+        Instantiate the myQLM QPU by name.
 
+        Args:
+            qpu_name: QPU identifier. ``"PyLinalg"`` maps to
+                      ``qat.qpus.PyLinalg``; all other values fall back to
+                      ``get_default_qpu()``.
+
+        Returns:
+            Instantiated myQLM QPU object.
+        """
         if qpu_name == "PyLinalg":
             from qat.qpus import PyLinalg
             return PyLinalg()
-        
         from qat.qpus import get_default_qpu
         return get_default_qpu()
 
-    def _to_backend(self, circuit: QCircuit):
+    def compile(self, circuit: QCircuit) -> CompiledCircuit:
         """
-        Translates the pure QCircuit IR into a myQLM Circuit.
-        Creates variables for symbolic parameters natively.
+        Flatten and translate a circuit into a native myQLM circuit.
+
+        Symbolic parameters are preserved as myQLM ``Variable`` objects so
+        the circuit can be re-executed with different values without recompilation.
+
+        Args:
+            circuit: QCircuit to compile. May contain BoxInstructions and
+                     symbolic parameters.
+
+        Returns:
+            CompiledCircuit where:
+                - ``native``    is the myQLM ``Circuit`` object.
+                - ``param_map`` maps symbolic parameter names to their
+                  corresponding myQLM ``Variable`` objects.
         """
         import qat.lang.AQASM as qlm
 
-        prog = qlm.Program()
-        qreg = prog.qalloc(circuit.num_qubits)
-        creg = prog.calloc(circuit.num_clbits) if circuit.num_clbits > 0 else None
+        flat = self._prepare(circuit)
 
+        prog = qlm.Program()
+        qreg = prog.qalloc(flat.num_qubits)
+        creg = prog.calloc(flat.num_clbits) if flat.num_clbits > 0 else None
         param_map = {}
 
-
-        for inst in circuit.instructions:
+        for inst in flat.instructions:
             p_vals = [
-                self._resolve_symbolic_param(p, param_map, lambda name: prog.new_var(float, name)) 
+                self._resolve_symbolic_param(
+                    p, param_map, lambda name: prog.new_var(float, name)
+                )
                 for p in inst.params
             ]
             q_args = [qreg[i] for i in inst.qubits]
-            
             gate = inst.gate
+
             if gate == "h": prog.apply(qlm.H, *q_args)
             elif gate == "x": prog.apply(qlm.X, *q_args)
             elif gate == "y": prog.apply(qlm.Y, *q_args)
@@ -78,121 +112,103 @@ class MyQlmRunner(BaseRunner):
             elif gate == "cp": prog.apply(qlm.PH(p_vals[0]).ctrl(), *q_args)
             elif gate == "swap": prog.apply(qlm.SWAP, *q_args)
             elif gate == "ccx": prog.apply(qlm.CCNOT, *q_args)
-            # TO DO MCX
-            elif gate == "cswap": 
-                prog.apply(qlm.SWAP.ctrl(), *q_args)
+            elif gate == "cswap": prog.apply(qlm.SWAP.ctrl(), *q_args)
             elif gate == "measure":
                 c_args = [creg[i] for i in inst.clbits]
                 prog.measure(q_args, c_args)
+            # mcx: not natively supported by myQLM — decompose upstream via QCircuit.
 
-        native_circ = prog.to_circ()
-        
-        return native_circ, param_map
-
-    # ------------------------------------------------------------------
-    # The Parametric Execution Flow (For VQE/QAOA)
-    
-    def compile(self, circuit: QCircuit) -> CompiledCircuit:
-        """
-        Prepares a parametric myQLM circuit.
-        """
-        flat_circuit = circuit.flatten()
-        native_circ, param_map = self._to_backend(flat_circuit)
-        
-        return CompiledCircuit(native=native_circ, param_map=param_map)
+        return CompiledCircuit(native=prog.to_circ(), param_map=param_map)
 
     def execute_compiled(
-        self, compiled: CompiledCircuit, params: dict[str, float], shots: int
+        self,
+        compiled: CompiledCircuit,
+        params: dict[str, float],
+        shots: int,
     ) -> dict[str, int]:
         """
-        Binds parameters to the compiled circuit and runs it.
+        Execute a pre-compiled circuit with concrete parameter values.
+
+        Binds ``params`` into the myQLM circuit, submits a sampling job to
+        the QPU, and parses the result into standard bitstring counts.
+
+        Args:
+            compiled: CompiledCircuit produced by :meth:`compile`.
+            params:   Symbolic name → float for all unbound parameters.
+                      Pass ``{}`` for concrete circuits.
+            shots:    Number of times to sample the circuit. Must be > 0.
+
+        Returns:
+            Dict mapping bitstring → count.
+            Example: ``{'00': 512, '11': 512}``
+
+        Raises:
+            ValueError: if ``shots`` <= 0.
         """
         if shots <= 0:
             raise ValueError(f"shots must be positive, got {shots}.")
 
         bound_circ = compiled.native.bind_variables(params)
-
-        job = bound_circ.to_job(nbshots=shots)
-        result = self.qpu.submit(job)
-
+        result = self.qpu.submit(bound_circ.to_job(nbshots=shots))
         return self._parse_counts(result, compiled.native.nbqbits)
-    
+
     def expectation_value_compiled(
-        self, compiled: CompiledCircuit, params: dict[str, float], hamiltonian: list
+        self,
+        compiled: CompiledCircuit,
+        params: dict[str, float],
+        hamiltonian: list[tuple[float, str]],
     ) -> float:
         """
-        Computes exact expectation value for a compiled parametric myQLM circuit.
+        Compute ⟨ψ|H|ψ⟩ using myQLM's native Observable mechanism.
+
+        Constructs a myQLM ``Observable`` from the Hamiltonian, binds parameters,
+        and submits an OBS job to the QPU for exact evaluation.
+
+        Args:
+            compiled:    CompiledCircuit produced by :meth:`compile`.
+            params:      Symbolic name → float. Pass ``{}`` for concrete circuits.
+            hamiltonian: List of ``(coefficient, pauli_str)`` tuples.
+                         ``pauli_str`` contains only ``'I'``, ``'X'``, ``'Y'``, ``'Z'``.
+                         Example: ``[(0.5, 'ZZI'), (-1.0, 'IXI')]``
+
+        Returns:
+            Expectation value as a float.
         """
         from qat.core import Observable, Term
 
         bound_circ = compiled.native.bind_variables(params)
 
-        myqlm_obs = Observable(bound_circ.nbqbits)
+        obs = Observable(bound_circ.nbqbits)
         for coef, pauli_str in hamiltonian:
-            op_str = ""
-            q_indices = []
+            op_str, q_indices = "", []
             for i, char in enumerate(pauli_str):
                 if char != "I":
                     op_str += char
                     q_indices.append(i)
-            myqlm_obs.add_term(Term(coef, op_str, q_indices))
+            obs.add_term(Term(coef, op_str, q_indices))
 
-        job = bound_circ.to_job(job_type="OBS", observable=myqlm_obs)
-        result = self.qpu.submit(job)
-
+        result = self.qpu.submit(
+            bound_circ.to_job(job_type="OBS", observable=obs)
+        )
         return float(result.value)
-    
-    # ------------------------------------------------------------------
-    # Standard Execution Flow
 
-    def execute(self, circuit: QCircuit, shots: int) -> dict[str, int]:
-        if shots <= 0:
-            raise ValueError(f"shots must be positive, got {shots}.")
-
-        flat_circuit = self._prepare(circuit)
-        native_circ, _ = self._to_backend(flat_circuit)
-        
-        job = native_circ.to_job(nbshots=shots)
-        result = self.qpu.submit(job)
-        
-        return self._parse_counts(result, circuit.num_qubits)
-
-    def _parse_counts(self, result, num_qubits) -> dict[str, int]:
+    def _parse_counts(self, result, num_qubits: int) -> dict[str, int]:
         """
-        Converts myQLM result samples into standard bitstring counts.
+        Convert myQLM result samples into standard bitstring counts.
+
+        Bit order is reversed to match the QCircuit convention
+        (qubit 0 = leftmost bit).
+
+        Args:
+            result:     myQLM job result object.
+            num_qubits: total number of qubits, used for zero-padding.
+
+        Returns:
+            Dict mapping bitstring → count.
         """
         counts = {}
         for sample in result:
             state_str = str(sample.state).replace("|", "").replace(">", "")
             state_str = state_str.zfill(num_qubits)[::-1]
-            counts[state_str] = int(sample.count) if hasattr(sample, 'count') else 1
-            
+            counts[state_str] = int(sample.count) if hasattr(sample, "count") else 1
         return counts
-
-    def expectation_value(self, circuit: QCircuit, hamiltonian: list) -> float:
-        """
-        Computes expectation value using myQLM's native Observable features.
-        """
-        from qat.core import Observable, Term
-
-        flat_circuit = self._prepare(circuit)
-        native_circ, _ = self._to_backend(flat_circuit)
-
-        num_qubits = circuit.num_qubits
-        myqlm_obs = Observable(num_qubits)
-
-        for coef, pauli_str in hamiltonian:
-            op_str = ""
-            q_indices = []
-            
-            for i, char in enumerate(pauli_str):
-                if char != "I":
-                    op_str += char
-                    q_indices.append(i)
-            
-            myqlm_obs.add_term(Term(coef, op_str, q_indices))
-
-        job = native_circ.to_job(job_type="OBS", observable=myqlm_obs)
-        result = self.qpu.submit(job)
-
-        return float(result.value)

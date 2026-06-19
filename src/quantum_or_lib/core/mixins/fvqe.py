@@ -25,6 +25,7 @@ Example:
 """
 
 from abc import ABC, abstractmethod
+from math import pi
 
 
 class FVQEMixin(ABC):
@@ -81,3 +82,25 @@ class FVQEMixin(ABC):
                 'initial_params' (list[float]): suggested initial parameter values.
         """
         return {}
+
+    def get_ansatz(self):
+        """
+        _summary_
+
+        Args:
+
+        Returns
+
+        """
+        pass
+
+    def get_initial_params(p: int):
+        """
+        _summary_
+
+        Args:
+
+        Returns
+
+        """
+        return [pi] * p

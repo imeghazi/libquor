@@ -5,8 +5,10 @@ from typing import Union
 
 # Private AST nodes  (never instantiated directly by user code)
 
+
 class _Const:
     """Leaf : concrete float value."""
+
     __slots__ = ("value",)
 
     def __init__(self, value: float):
@@ -18,6 +20,7 @@ class _Const:
 
 class _Symbol:
     """Leaf : named symbolic parameter."""
+
     __slots__ = ("name",)
 
     def __init__(self, name: str):
@@ -37,8 +40,9 @@ class _Node:
     left     : Parameter (always present)
     right    : Parameter (None for unary 'neg')
     """
+
     __slots__ = ("op", "left", "right")
-    UNARY  = frozenset({"neg"})
+    UNARY = frozenset({"neg"})
     BINARY = frozenset({"add", "sub", "mul", "div"})
 
     def __init__(self, op: str, left: "Parameter", right: "Parameter | None" = None):
@@ -46,8 +50,8 @@ class _Node:
             raise ValueError(f"Unknown op {op!r}")
         if op in self.BINARY and right is None:
             raise ValueError(f"Binary op {op!r} requires a right operand.")
-        self.op    = op
-        self.left  = left
+        self.op = op
+        self.left = left
         self.right = right
 
     def __repr__(self) -> str:
@@ -63,6 +67,7 @@ _ASTNode = Union[_Const, _Symbol, _Node]
 # ---------------------------------------------------------------------------
 # Public class
 # ---------------------------------------------------------------------------
+
 
 class Parameter:
     """
@@ -220,6 +225,7 @@ class Parameter:
 
 # AST traversal helpers
 
+
 def _collect_symbols(node: _ASTNode) -> set[str]:
     if isinstance(node, _Const):
         return set()
@@ -238,17 +244,19 @@ def _evaluate(node: _ASTNode, values: dict[str, float]) -> float:
     if isinstance(node, _Symbol):
         if node.name not in values:
             raise KeyError(
-                f"Unbound symbol '{node.name}'. "
-                "Pass its value in the binding dict."
+                f"Unbound symbol '{node.name}'. Pass its value in the binding dict."
             )
         return float(values[node.name])
     left_val = _evaluate(node.left._node, values)
     if node.op == "neg":
         return -left_val
     right_val = _evaluate(node.right._node, values)
-    if node.op == "add": return left_val + right_val
-    if node.op == "sub": return left_val - right_val
-    if node.op == "mul": return left_val * right_val
+    if node.op == "add":
+        return left_val + right_val
+    if node.op == "sub":
+        return left_val - right_val
+    if node.op == "mul":
+        return left_val * right_val
     if node.op == "div":
         if right_val == 0.0:
             raise ZeroDivisionError("Division by zero during Parameter evaluation.")
@@ -262,10 +270,11 @@ def _bind_node(node: _ASTNode, values: dict[str, float]) -> _ASTNode:
         return node
     if isinstance(node, _Symbol):
         return _Const(float(values[node.name])) if node.name in values else node
-    new_left  = Parameter._wrap(_bind_node(node.left._node,  values))
+    new_left = Parameter._wrap(_bind_node(node.left._node, values))
     new_right = (
         Parameter._wrap(_bind_node(node.right._node, values))
-        if node.right is not None else None
+        if node.right is not None
+        else None
     )
     new_node = _Node(node.op, new_left, new_right)
     # constant-fold: collapse fully concrete nodes immediately
@@ -275,7 +284,7 @@ def _bind_node(node: _ASTNode, values: dict[str, float]) -> _ASTNode:
 
 
 def _structurally_equal(a: _ASTNode, b: _ASTNode) -> bool:
-    if type(a) != type(b):
+    if type(a) is type(b):
         return False
     if isinstance(a, _Const):
         return a.value == b.value
