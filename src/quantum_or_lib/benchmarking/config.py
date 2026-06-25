@@ -6,6 +6,7 @@ Configuration dataclasses for the Benchmark class.
 
 from dataclasses import dataclass, field
 from typing import Any, Optional, Callable
+import hashlib, json as _json
 
 
 @dataclass
@@ -63,3 +64,11 @@ class AlgorithmConfig:
     def __post_init__(self):
         if not self.name:
             self.name = self.cls.__name__
+        payload = {
+            "cls": self.cls.__name__,
+            "init_kwargs": self.init_kwargs,
+            "run_kwargs": self.run_kwargs,
+            "runner": self.runner.__class__.__name__ if self.runner else None,
+        }
+        h = hashlib.md5(_json.dumps(payload, sort_keys=True).encode()).hexdigest()[:8]
+        self.config_id = h

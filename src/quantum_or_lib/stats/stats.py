@@ -314,7 +314,13 @@ class BenchmarkStats:
         Returns:
             Self, for chaining.
         """
-        group_keys = ["algorithm", "problem_name", "problem_size", "instance_id"]
+        group_keys = [
+            "config_id",
+            "algorithm",
+            "problem_name",
+            "problem_size",
+            "instance_id",
+        ]
         aggs = [
             pl.len().alias("n_runs"),
             pl.col("best_cost").mean().alias("mean_best_cost"),
@@ -391,7 +397,9 @@ class BenchmarkStats:
                     .alias(f"n_instances_{col.replace('_rate', '')}_any"),
                 ]
 
-        return self._aggregated.group_by(["algorithm", "problem_name"]).agg(aggs)
+        return self._aggregated.group_by(
+            ["config_id", "algorithm", "problem_name"]
+        ).agg(aggs)
 
     # ------------------------------------------------------------------
     # Output
@@ -409,11 +417,18 @@ class BenchmarkStats:
             self.aggregate()
 
         if by_instance:
-            print("\n=== Per-Instance Summary ===")
-            print(self._aggregated.sort(["algorithm", "instance_id"]))
+            df = self._aggregated.sort(["config_id", "instance_id"])
         else:
-            print("\n=== Experiment Summary ===")
-            print(self.aggregate_by_experiment().sort("algorithm"))
+            df = self.aggregate_by_experiment().sort("config_id")
+
+        cols = [c for c in df.columns if c not in ("config_id",)]
+        print(
+            "\n=== "
+            + ("Per-Instance" if by_instance else "Experiment")
+            + " Summary ==="
+        )
+        with pl.Config(tbl_rows=100, tbl_cols=20, fmt_str_lengths=30):
+            print(df.select(cols))
 
     def to_csv(self, path: str, aggregated: bool = False):
         """
