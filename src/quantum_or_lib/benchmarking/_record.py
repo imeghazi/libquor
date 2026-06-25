@@ -19,7 +19,9 @@ import polars as pl
 SCHEMA = {
     # Identity
     "run_id": pl.UInt32,
+    "config_id": pl.Utf8,
     "algorithm": pl.Utf8,
+    "runner": pl.Utf8,
     "problem_name": pl.Utf8,
     "problem_size": pl.UInt32,  # num_decision_qubits
     "instance_id": pl.Utf8,  # filename or generated seed
@@ -41,7 +43,9 @@ SCHEMA = {
 
 def build_record(
     run_id: int,
+    config_id: str,
     algorithm: str,
+    runner: str,
     problem_name: str,
     problem_size: int,
     instance_id: str,
@@ -65,7 +69,9 @@ def build_record(
     """
     return {
         "run_id": run_id,
+        "config_id": config_id,
         "algorithm": algorithm,
+        "runner": runner,
         "problem_name": problem_name,
         "problem_size": problem_size,
         "instance_id": instance_id,

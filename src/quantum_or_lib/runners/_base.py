@@ -2,22 +2,27 @@
 quantum_or_lib/runners/_base.py
 
 Abstract base class for all runners.
-Not part of the public API.
 
-Every runner must implement:
-    _to_backend(circuit)                      -> backend-native circuit
-    execute(circuit, shots)                   -> dict[str, int]
-    expectation_value(circuit, hamiltonian)   -> float
+Execution model:
+    Every runner follows a single two-step path:
 
-Optionally:
-    compile(circuit)                          -> CompiledCircuit
-    execute_compiled(compiled, params)        -> dict[str, int]
-    filtered_expectation_value(...)           -> float  (FVQE only)
+        compiled = runner.compile(circuit)
+        counts   = runner.execute_compiled(compiled, params, shots)
+        exp_val  = runner.expectation_value_compiled(compiled, params, hamiltonian)
+
+    The convenience methods execute() and expectation_value() are final —
+    they simply call compile() then the compiled variant with empty params.
+    Runners must never override them.
+
+Subclasses must implement:
+    compile(circuit)                              -> CompiledCircuit
+    execute_compiled(compiled, params, shots)     -> dict[str, int]
+    expectation_value_compiled(compiled, params, hamiltonian) -> float
 """
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, final
 
 from quantum_or_lib.core.circuit import QCircuit
 
@@ -25,71 +30,86 @@ from quantum_or_lib.core.circuit import QCircuit
 @dataclass
 class CompiledCircuit:
     """
-    A pre-transpiled backend circuit with parameter slots.
-    Produced by runner.compile(), consumed by runner.execute_compiled().
+    A pre-compiled circuit ready for repeated execution with different parameters.
 
     Attributes:
-        native:     backend-specific transpiled circuit object.
-        param_map:  symbolic name → backend parameter object.
-                    Empty if the circuit had no symbolic parameters.
+        native:    backend-specific circuit object (flat and concrete).
+        param_map: symbolic name → backend parameter object.
+                   Empty dict if the circuit has no symbolic parameters.
     """
-    native:    Any
+
+    native: Any
     param_map: dict[str, Any] = field(default_factory=dict)
 
 
 class BaseRunner(ABC):
     """
-    Minimal contract every runner must satisfy.
+    Contract every runner must satisfy.
 
-    A runner is responsible for:
-        - Translating a QCircuit (pure IR) into its backend's native format.
-        - Executing the circuit and returning measurement counts.
-        - Computing expectation values of Hamiltonians.
-
-    Algorithms never import backend libraries directly —
-    all backend-specific code lives exclusively in runners.
+    Runners translate QCircuit (pure IR) into a backend-native format,
+    execute it, and compute expectation values.
+    All backend-specific code lives exclusively in runners.
     """
 
     @abstractmethod
-    def _to_backend(self, circuit: QCircuit):
+    def compile(self, circuit: QCircuit) -> CompiledCircuit:
         """
-        Translate a flat, concrete QCircuit into the backend's native format.
-        Called internally by execute() and expectation_value().
+        Validate, flatten, and translate a circuit into backend-native form.
+
+        This is the single preparation point for all execution paths.
+        Implementations must call _prepare() first to get a flat concrete
+        circuit, then translate it to their backend format.
 
         Args:
-            circuit: flat (no BoxInstructions) and concrete (no symbolic params) QCircuit.
+            circuit: QCircuit, may contain BoxInstructions and symbolic parameters
+                     (symbolic parameters are allowed — they get baked into param_map).
 
         Returns:
-            Backend-native circuit object.
+            CompiledCircuit holding the backend-native circuit and parameter map.
+
+        Raises:
+            ValueError: if circuit.num_qubits exceeds the runner's limit.
         """
         pass
 
     @abstractmethod
-    def execute(self, circuit: QCircuit, shots: int) -> dict[str, int]:
+    def execute_compiled(
+        self,
+        compiled: CompiledCircuit,
+        params: dict[str, float],
+        shots: int,
+    ) -> dict[str, int]:
         """
-        Execute the circuit and return measurement counts.
+        Execute a pre-compiled circuit with concrete parameter values.
 
         Args:
-            circuit: QCircuit to execute. Must have classical bits and measurements.
-            shots:   number of times to sample the circuit.
+            compiled: CompiledCircuit produced by compile().
+            params:   symbolic name → float for all unbound parameters.
+                      Pass {} for concrete circuits.
+            shots:    number of times to sample.
 
         Returns:
-            Dict mapping bitstring (str) to occurrence count (int).
-            Example: {'00': 512, '11': 512}
+            Dict mapping bitstring → count. Example: {'00': 512, '11': 512}
 
         Raises:
             ValueError: if shots <= 0.
-            ValueError: if circuit has unbound symbolic parameters.
+            ValueError: if a required parameter is missing from params.
         """
         pass
 
     @abstractmethod
-    def expectation_value(self, circuit: QCircuit, hamiltonian: list) -> float:
+    def expectation_value_compiled(
+        self,
+        compiled: CompiledCircuit,
+        params: dict[str, float],
+        hamiltonian: list[tuple[float, str]],
+    ) -> float:
         """
-        Compute the expectation value ⟨ψ|H|ψ⟩.
+        Compute ⟨ψ|H|ψ⟩ for a pre-compiled circuit.
 
         Args:
-            circuit:     QCircuit preparing |ψ⟩. No measurements needed.
+            compiled:    CompiledCircuit produced by compile().
+            params:      symbolic name → float. Pass {} for concrete circuits.
             hamiltonian: list of (coefficient, pauli_str) tuples.
                          pauli_str contains only 'I', 'X', 'Y', 'Z'.
                          Example: [(0.5, 'ZZI'), (-1.0, 'IXI')]
@@ -99,145 +119,105 @@ class BaseRunner(ABC):
         """
         pass
 
-    def compile(self, circuit: QCircuit) -> CompiledCircuit:
+    @final
+    def execute(self, circuit: QCircuit, shots: int) -> dict[str, int]:
+        """Execute a concrete circuit. Compiles then runs with empty params."""
+        return self.execute_compiled(self.compile(circuit), {}, shots)
+
+    @final
+    def expectation_value(
+        self, circuit: QCircuit, hamiltonian: list[tuple[float, str]]
+    ) -> float:
+        """Compute ⟨ψ|H|ψ⟩ for a concrete circuit."""
+        return self.expectation_value_compiled(self.compile(circuit), {}, hamiltonian)
+
+    def _prepare(self, circuit: QCircuit) -> QCircuit:
         """
-        Pre-transpile a (possibly symbolic) circuit once.
-        The result can be re-executed with different parameter values
-        without recompilation — intended for variational algorithms (FVQE, VQE).
+        Flatten and validate a circuit before backend translation.
+        Called at the top of every compile() implementation.
 
-        Args:
-            circuit: QCircuit, may contain symbolic parameters.
+        Returns a flat QCircuit (no BoxInstructions).
+        Symbolic parameters are preserved — compile() decides whether to
+        keep them symbolic (Qiskit) or require them bound (Numpy).
+        """
+        return circuit.flatten()
 
-        Returns:
-            CompiledCircuit holding the backend-native transpiled circuit
-            and a mapping from symbolic names to backend parameter objects.
+    def _check_concrete(self, circuit: QCircuit) -> None:
+        """
+        Raise if the circuit has unbound symbolic parameters.
+        Call this inside compile() for runners that cannot handle symbolic params.
 
         Raises:
-            NotImplementedError: if the runner does not support pre-compilation.
+            ValueError: listing the unbound parameter names.
         """
-        raise NotImplementedError(
-            f"{type(self).__name__} does not implement compile(). "
-            "Override this method to support pre-transpiled parametric circuits."
-        )
-
-    def execute_compiled(
-        self, compiled: CompiledCircuit, params: dict[str, float], shots: int
-    ) -> dict[str, int]:
-        """
-        Execute a pre-compiled circuit with concrete parameter values.
-        Much faster than execute() for repeated calls with different parameters.
-
-        Args:
-            compiled: CompiledCircuit produced by compile().
-            params:   symbolic name → float value for all unbound parameters.
-            shots:    number of shots.
-
-        Returns:
-            Dict mapping bitstring to count.
-
-        Raises:
-            NotImplementedError: if the runner does not support pre-compilation.
-        """
-        raise NotImplementedError(
-            f"{type(self).__name__} does not implement execute_compiled(). "
-            "Override this method to support pre-transpiled parametric circuits."
-        )
-        
-    def expectation_value_compiled():
-        pass
-
-    # ------------------------------------------------------------------
-    # Shared helpers
-
-    def _check_concrete(self, circuit: QCircuit):
-        """Raise if circuit has unbound symbolic parameters."""
         params = circuit.parameters()
         if params:
             raise ValueError(
                 f"Circuit has unbound symbolic parameters: {params}. "
-                "Call circuit.bind(...) before executing."
+                "Bind all parameters before executing, or use compile() "
+                "with a variational runner."
             )
 
-    def _prepare(self, circuit: QCircuit):
-        """Flatten and validate a circuit before backend translation."""
-        self._check_concrete(circuit)
-        return circuit.flatten()
-    
-    
-    def _decompose_mcx(self, controls, target, ancillas):
-            """
-            Returns a list of Instructions (ccx, cx) decomposing an mcx gate.
-            Uses a standard ladder decomposition.
-            """
-            n = len(controls)
-            if n == 0:
-                return [Instruction("x", (target,))]
-            if n == 1:
-                return [Instruction("cx", (controls[0], target))]
-            if n == 2:
-                return [Instruction("ccx", (controls[0], controls[1], target))]
-            
-            if not ancillas or len(ancillas) < n - 2:
-                raise ValueError(f"MCX with {n} controls requires at least {n-2} ancillas.")
-            
-            ops = []
-            # Ladder up
-            ops.append(Instruction("ccx", (controls[0], controls[1], ancillas[0])))
-            for i in range(2, n):
-                ops.append(Instruction("ccx", (controls[i], ancillas[i - 2], ancillas[i - 1])))
-            
-            # Target flip
-            ops.append(Instruction("cx", (ancillas[n - 2], target)))
-            
-            # Ladder down (uncompute)
-            for i in range(n - 1, 1, -1):
-                ops.append(Instruction("ccx", (controls[i], ancillas[i - 2], ancillas[i - 1])))
-            ops.append(Instruction("ccx", (controls[0], controls[1], ancillas[0])))
-            
-            return ops
-        
+    def _check_qubit_limit(self, circuit: QCircuit, max_qubits: int) -> None:
+        """
+        Raise if the circuit exceeds the runner's qubit capacity.
+        Call this inside compile() for runners with a hard qubit limit.
+
+        Raises:
+            ValueError: with the runner name, actual count, and limit.
+        """
+        if circuit.num_qubits > max_qubits:
+            raise ValueError(
+                f"{type(self).__name__} supports at most {max_qubits} qubits "
+                f"(circuit has {circuit.num_qubits})."
+            )
+
+    # Parameter resolution helpers
+
     def _resolve_numeric_param(self, p: Any, bound_params: dict[str, float]) -> float:
         """
-        Resolves a parameter into a pure float based on bound values.
-        Used by backends without native symbolic variables (Numpy, PennyLane).
+        Resolve a parameter to a plain float.
+        Used by runners without native symbolic variables (Numpy, PennyLane).
         """
         if hasattr(p, "bind"):
             return float(p.bind(bound_params))
-        
         return float(p)
 
-    def _resolve_symbolic_param(self, p: Any, param_map: dict, create_var_fn: callable) -> Any:
+    def _resolve_symbolic_param(
+        self, p: Any, param_map: dict, create_var_fn: callable
+    ) -> Any:
         """
-        Translates our custom Parameter AST into backend-specific symbolic expressions 
-        (like Qiskit's ParameterExpression).
+        Translate a Parameter AST node into a backend symbolic expression
+        (e.g. Qiskit's ParameterExpression).
+        Used by runners with native symbolic support.
         """
         if isinstance(p, (int, float)):
             return float(p)
 
         if type(p).__name__ != "Parameter":
-            raise TypeError(f"Expected numeric value or Parameter instance, got {type(p)}")
+            raise TypeError(
+                f"Expected numeric value or Parameter instance, got {type(p)}"
+            )
 
-        def traverse_and_build(node):
+        def traverse(node):
             node_type = type(node).__name__
-            
             if node_type == "_Const":
                 return node.value
-            
             if node_type == "_Symbol":
                 if node.name not in param_map:
                     param_map[node.name] = create_var_fn(node.name)
                 return param_map[node.name]
-            
-            left_val = traverse_and_build(node.left._node)
-            
+            left = traverse(node.left._node)
             if node.op == "neg":
-                return -left_val
-                
-            right_val = traverse_and_build(node.right._node)
-            
-            if node.op == "add": return left_val + right_val
-            if node.op == "sub": return left_val - right_val
-            if node.op == "mul": return left_val * right_val
-            if node.op == "div": return left_val / right_val
+                return -left
+            right = traverse(node.right._node)
+            if node.op == "add":
+                return left + right
+            if node.op == "sub":
+                return left - right
+            if node.op == "mul":
+                return left * right
+            if node.op == "div":
+                return left / right
 
-        return traverse_and_build(p._node)
+        return traverse(p._node)

@@ -180,22 +180,17 @@ class Benchmark:
         print(f"  Output     : {self._parquet_path}")
         print(f"{'=' * 60}\n")
 
-        outer_bar = tqdm(
-            self._instances,
-            desc="Instances",
-            unit="instance",
-            bar_format="{l_bar}{bar}| {n}/{total} [{elapsed}<{remaining}]",
-        )
+        # outer_bar = tqdm(
+        #     self._instances,
+        #     desc="Instances",
+        #     unit="instance",
+        #     bar_format="{l_bar}{bar}| {n}/{total} [{elapsed}<{remaining}]",
+        # )
 
-        for instance in outer_bar:
+        for i, instance in enumerate(self._instances):
             instance_id = self._get_instance_id(instance)
             optimal_cost = None
-            outer_bar.set_postfix(instance=instance_id)
-
-            if show_verbose:
-                tqdm.write(
-                    f"\n  Instance: {instance_id}  ({instance.num_decision_qubits} decision qubits)"
-                )
+            print(f"\n[{i + 1}/{len(self._instances)}] Instance: {instance_id}")
 
             # ILP ground truth — run once per instance
             if self.include_ilp and self.metrics.optimal_cost:
@@ -235,9 +230,8 @@ class Benchmark:
                             f"cost={record['best_cost']:.4f} | "
                             f"time={record['time_to_solution']:.2f}s"
                         )
-                        
-            self._print_instance_summary(instance_id, optimal_cost)
 
+            self._print_instance_summary(instance_id, optimal_cost)
 
         # Final CSV export
         df = records_to_dataframe(self._all_records)
@@ -308,7 +302,7 @@ class Benchmark:
             nonlocal n_circuit_executions
             n_circuit_executions += 1
             return original_execute(circuit, shots)
-        
+
         def counting_execute_compiled(compiled, params, shots):
             nonlocal n_circuit_executions
             n_circuit_executions += 1
@@ -339,7 +333,9 @@ class Benchmark:
         self._run_id += 1
         return build_record(
             run_id=self._run_id,
+            config_id=algo_config.config_id,
             algorithm=algo_config.name,
+            runner=algo_config.runner.__class__.__name__,
             problem_name=problem.name,
             problem_size=problem.num_decision_qubits,
             instance_id=instance_id,
@@ -458,12 +454,14 @@ class Benchmark:
             ]
         )
         csv_df.write_csv(self._csv_path)
-        
+
     def _print_instance_summary(self, instance_id: str, optimal_cost: Optional[float]):
         """Prints a quick per-algorithm summary for the just-completed instance."""
-        instance_records = [r for r in self._all_records if r["instance_id"] == instance_id]
+        instance_records = [
+            r for r in self._all_records if r["instance_id"] == instance_id
+        ]
 
-        algo_names = sorted({r["algorithm"] for r in instance_records})
+        configs = sorted({(r["config_id"], r["algorithm"]) for r in instance_records})
         has_optimal = optimal_cost is not None
 
         col_w, num_w = 20, 10
@@ -472,16 +470,25 @@ class Benchmark:
             headers.append("Gap (%)")
 
         print(f"\n  ── Instance: {instance_id} ──")
-        print(f"  {'Algorithm':<{col_w}}" + "".join(f"  {h:>{num_w}}" for h in headers[1:]))
+        print(
+            f"  {'Algorithm':<{col_w}}"
+            + "".join(f"  {h:>{num_w}}" for h in headers[1:])
+        )
         print(f"  {'─' * (col_w + len(headers[1:]) * (num_w + 2))}")
 
-        for algo in algo_names:
-            runs = [r["best_cost"] for r in instance_records if r["algorithm"] == algo]
-            times = [r["time_to_solution"] for r in instance_records if r["algorithm"] == algo]
+        for config_id, algo in configs:
+            runs = [
+                r["best_cost"] for r in instance_records if r["config_id"] == config_id
+            ]
+            times = [
+                r["time_to_solution"]
+                for r in instance_records
+                if r["config_id"] == config_id
+            ]
 
             best = min(runs)
             mean = sum(runs) / len(runs)
-            std  = (sum((x - mean) ** 2 for x in runs) / len(runs)) ** 0.5
+            std = (sum((x - mean) ** 2 for x in runs) / len(runs)) ** 0.5
             mean_t = sum(times) / len(times)
 
             row = (
@@ -498,13 +505,17 @@ class Benchmark:
             tqdm.write(row)
 
         tqdm.write("")
-        
+
     def _print_summary(self, df: pl.DataFrame):
         """
         Prints a per-algorithm performance summary table.
         """
-        algo_names = df["algorithm"].unique().sort().to_list()
-        has_optimal = "optimal_cost" in df.columns and df["optimal_cost"].drop_nulls().len() > 0
+        configs = (
+            df.select(["config_id", "algorithm"]).unique().sort("algorithm").to_dicts()
+        )
+        has_optimal = (
+            "optimal_cost" in df.columns and df["optimal_cost"].drop_nulls().len() > 0
+        )
 
         col_w = 22
         num_w = 11
@@ -519,17 +530,18 @@ class Benchmark:
         print("  Results summary")
         print(f"{'=' * len(divider)}")
         print(
-            f"{'Algorithm':<{col_w}}"
-            + "".join(f"  {h:>{num_w}}" for h in headers[1:])
+            f"{'Algorithm':<{col_w}}" + "".join(f"  {h:>{num_w}}" for h in headers[1:])
         )
         print(divider)
 
-        for algo in algo_names:
+        for cfg in configs:
+            sub = df.filter(pl.col("config_id") == cfg["config_id"])
+            algo = cfg["algorithm"]
             sub = df.filter(pl.col("algorithm") == algo)
-            best_cost   = sub["best_cost"].min()
-            mean_cost   = sub["best_cost"].mean()
-            std_cost    = sub["best_cost"].std()
-            mean_time   = sub["time_to_solution"].mean()
+            best_cost = sub["best_cost"].min()
+            mean_cost = sub["best_cost"].mean()
+            std_cost = sub["best_cost"].std()
+            mean_time = sub["time_to_solution"].mean()
 
             row = (
                 f"{algo:<{col_w}}"
@@ -541,13 +553,17 @@ class Benchmark:
 
             if has_optimal:
                 optimal = sub["optimal_cost"].drop_nulls()[0]
-                gap = (mean_cost - optimal) / abs(optimal) * 100 if optimal != 0 else float("nan")
+                gap = (
+                    (mean_cost - optimal) / abs(optimal) * 100
+                    if optimal != 0
+                    else float("nan")
+                )
                 row += f"  {gap:>{num_w}.2f}"
 
             print(row)
 
         print(divider)
-        print(f"  Runs per algo : {df.height // len(algo_names)}")
+        print(f"  Runs per algo : {df.height // len(configs)}")
         print(f"  Instances     : {df['instance_id'].n_unique()}")
         if has_optimal:
             print(f"  Optimal cost  : {df['optimal_cost'].drop_nulls()[0]:.4f}")

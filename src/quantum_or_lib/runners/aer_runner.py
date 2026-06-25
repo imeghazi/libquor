@@ -18,6 +18,28 @@ from quantum_or_lib.core.circuit import QCircuit
 class AerRunner(BaseRunner):
     """
     Local Qiskit Aer simulator runner.
+
+    Translates the QCircuit IR into Qiskit QuantumCircuits, transpiles them
+    once at compile time, and re-executes with bound parameters for variational
+    algorithms without recompilation overhead.
+
+    Supports both shot-based and statevector-exact expectation values.
+
+    Args:
+        method:               Aer simulation method. Defaults to ``"automatic"``.
+                              Other options: ``"statevector"``, ``"density_matrix"``, etc.
+        use_shots_for_expval: If True, expectation values are estimated from
+                              shot counts (8192 shots) rather than computed exactly
+                              via ``StatevectorEstimator``. Defaults to False.
+        seed:                 Optional RNG seed for reproducible simulation.
+
+    Raises:
+        ImportError: if ``qiskit-aer`` is not installed.
+
+    Example:
+        runner = AerRunner(method="statevector", seed=42)
+        compiled = runner.compile(circuit)
+        counts = runner.execute_compiled(compiled, {"theta": 0.5}, shots=1024)
     """
 
     def __init__(
@@ -40,6 +62,12 @@ class AerRunner(BaseRunner):
         self.backend = self._init_backend()
 
     def _init_backend(self):
+        """
+        Instantiate and return the AerSimulator backend.
+
+        Returns:
+            AerSimulator: configured Aer backend instance.
+        """
         from qiskit_aer import AerSimulator
 
         kwargs = {"method": self.method}
@@ -47,132 +75,146 @@ class AerRunner(BaseRunner):
             kwargs["seed_simulator"] = self.seed
         return AerSimulator(**kwargs)
 
-    def _to_backend(self, circuit: QCircuit):
+    def compile(self, circuit: QCircuit) -> CompiledCircuit:
         """
-        Translates the pure QCircuit IR into a Qiskit QuantumCircuit.
-        Automatically converts string parameters into qiskit.circuit.Parameter.
+        Flatten, translate, and transpile a circuit into Aer-native form.
+
+        Symbolic parameters are preserved as Qiskit ``Parameter`` objects
+        so the transpiled circuit can be re-executed with different values
+        without recompilation.
+
+        Args:
+            circuit: QCircuit to compile. May contain BoxInstructions and
+                     symbolic parameters.
+
+        Returns:
+            CompiledCircuit where:
+                - ``native``    is the transpiled Qiskit ``QuantumCircuit``.
+                - ``param_map`` maps symbolic parameter names to their
+                  corresponding Qiskit ``Parameter`` objects.
+
+        Raises:
+            ValueError: if the circuit contains an unrecognised gate.
         """
-        from qiskit import QuantumCircuit
+        from qiskit import QuantumCircuit, transpile
         from qiskit.circuit import Parameter
 
-        native_qc = QuantumCircuit(circuit.num_qubits, circuit.num_clbits)
-        param_map = {}
-       
+        flat = self._prepare(circuit)
 
-        for inst in circuit.instructions:
+        native_qc = QuantumCircuit(flat.num_qubits, flat.num_clbits)
+        param_map = {}
+
+        for inst in flat.instructions:
             p_vals = [
-                self._resolve_symbolic_param(p, param_map, lambda name: Parameter(name)) 
+                self._resolve_symbolic_param(p, param_map, lambda name: Parameter(name))
                 for p in inst.params
             ]
             q_args = inst.qubits
-            
             gate = inst.gate
-            if gate == "h": native_qc.h(*q_args)
-            elif gate == "x": native_qc.x(*q_args)
-            elif gate == "y": native_qc.y(*q_args)
-            elif gate == "z": native_qc.z(*q_args)
-            elif gate == "rx": native_qc.rx(p_vals[0], *q_args)
-            elif gate == "ry": native_qc.ry(p_vals[0], *q_args)
-            elif gate == "rz": native_qc.rz(p_vals[0], *q_args)
-            elif gate == "p": native_qc.p(p_vals[0], *q_args)
-            elif gate == "cx": native_qc.cx(*q_args)
-            elif gate == "cp": native_qc.cp(p_vals[0], *q_args)
-            elif gate == "swap": native_qc.swap(*q_args)
-            elif gate == "ccx": native_qc.ccx(*q_args)
-            elif gate == "mcx": native_qc.mcx(*q_args)
-            elif gate == "cswap": native_qc.cswap(*q_args)
-            elif gate == "barrier": native_qc.barrier(*q_args)
-            elif gate == "measure": native_qc.measure(q_args[0], inst.clbits[0])
 
-        return native_qc, param_map
+            if gate == "h":
+                native_qc.h(*q_args)
+            elif gate == "x":
+                native_qc.x(*q_args)
+            elif gate == "y":
+                native_qc.y(*q_args)
+            elif gate == "z":
+                native_qc.z(*q_args)
+            elif gate == "rx":
+                native_qc.rx(p_vals[0], *q_args)
+            elif gate == "ry":
+                native_qc.ry(p_vals[0], *q_args)
+            elif gate == "rz":
+                native_qc.rz(p_vals[0], *q_args)
+            elif gate == "p":
+                native_qc.p(p_vals[0], *q_args)
+            elif gate == "cx":
+                native_qc.cx(*q_args)
+            elif gate == "cp":
+                native_qc.cp(p_vals[0], *q_args)
+            elif gate == "swap":
+                native_qc.swap(*q_args)
+            elif gate == "ccx":
+                native_qc.ccx(*q_args)
+            elif gate == "mcx":
+                native_qc.mcx(*q_args)
+            elif gate == "cswap":
+                native_qc.cswap(*q_args)
+            elif gate == "barrier":
+                native_qc.barrier(*q_args)
+            elif gate == "measure":
+                native_qc.measure(q_args[0], inst.clbits[0])
 
-    # ------------------------------------------------------------------
-    # The Parametric Execution Flow (For VQE/FVQE)
-
-    def compile(self, circuit: QCircuit) -> CompiledCircuit:
-        from qiskit import transpile
-        
-        flat_circuit = circuit.flatten()
-        
-        native_qc, param_map = self._to_backend(flat_circuit)
-        
-        transpiled_qc = transpile(native_qc, self.backend)
-        
-        return CompiledCircuit(native=transpiled_qc, param_map=param_map)
+        transpiled = transpile(native_qc, self.backend)
+        return CompiledCircuit(native=transpiled, param_map=param_map)
 
     def execute_compiled(
-        self, compiled: CompiledCircuit, params: dict[str, float], shots: int
+        self,
+        compiled: CompiledCircuit,
+        params: dict[str, float],
+        shots: int,
     ) -> dict[str, int]:
-        
-        qiskit_bindings = {
-            compiled.param_map[name]: value 
-            for name, value in params.items()
-        }
-        
-        bound_qc = compiled.native.assign_parameters(qiskit_bindings)
-        
-        job = self.backend.run(bound_qc, shots=shots)
-        raw_counts = job.result().get_counts()
-        return {k[::-1]: v for k, v in raw_counts.items()}
-    
-    def expectation_value_compiled(
-        self, compiled: CompiledCircuit, params: dict[str, float], hamiltonian: list
-    ) -> float:
-        if self.use_shots_for_expval:
-            counts = self.execute_compiled(compiled, params, shots=8192)
-            return expectation_from_counts(counts, hamiltonian)
+        """
+        Execute a pre-compiled circuit with concrete parameter values.
 
-        from qiskit.primitives import StatevectorEstimator
+        Binds ``params`` into the transpiled Qiskit circuit and runs it
+        on the Aer backend. Bit order is reversed to match the QCircuit
+        convention (qubit 0 = leftmost bit).
 
-        qiskit_bindings = {
-            compiled.param_map[name]: value 
-            for name, value in params.items()
-        }
-        
-        bound_qc = compiled.native.assign_parameters(qiskit_bindings)
-        operator = to_sparse_pauli_op(hamiltonian)
-        
-        estimator = StatevectorEstimator()
-        job = estimator.run([(bound_qc, operator)])
-        result = job.result()
+        Args:
+            compiled: CompiledCircuit produced by :meth:`compile`.
+            params:   Symbolic name → float for all unbound parameters.
+                      Pass ``{}`` for concrete circuits.
+            shots:    Number of times to sample the circuit. Must be > 0.
 
-        return float(result[0].data.evs)
+        Returns:
+            Dict mapping bitstring → count.
+            Example: ``{'00': 512, '11': 512}``
 
-    # ------------------------------------------------------------------
-    # Standard Execution Flow
-
-    def execute(self, circuit: QCircuit, shots: int) -> dict[str, int]:
+        Raises:
+            ValueError: if ``shots`` <= 0.
+        """
         if shots <= 0:
             raise ValueError(f"shots must be positive, got {shots}.")
 
-        from qiskit import transpile
+        bindings = {compiled.param_map[name]: value for name, value in params.items()}
+        bound_qc = compiled.native.assign_parameters(bindings)
+        raw_counts = self.backend.run(bound_qc, shots=shots).result().get_counts()
+        return {k[::-1]: v for k, v in raw_counts.items()}
 
-        flat_circuit = self._prepare(circuit)
-        
-        native_qc, _ = self._to_backend(flat_circuit)
-        
-        transpiled = transpile(native_qc, self.backend)
-        job = self.backend.run(transpiled, shots=shots)
-        
-        raw_counts = job.result().get_counts()
-        return {k[::-1]: v for k, v in raw_counts.items()} 
+    def expectation_value_compiled(
+        self,
+        compiled: CompiledCircuit,
+        params: dict[str, float],
+        hamiltonian: list[tuple[float, str]],
+    ) -> float:
+        """
+        Compute ⟨ψ|H|ψ⟩ for a pre-compiled circuit.
 
-    def expectation_value(self, circuit: QCircuit, hamiltonian: list) -> float:
+        By default uses Qiskit's ``StatevectorEstimator`` for an exact result.
+        If ``use_shots_for_expval=True`` was set at construction, falls back
+        to shot-based estimation via :meth:`execute_compiled` (8192 shots).
+
+        Args:
+            compiled:    CompiledCircuit produced by :meth:`compile`.
+            params:      Symbolic name → float. Pass ``{}`` for concrete circuits.
+            hamiltonian: List of ``(coefficient, pauli_str)`` tuples.
+                         ``pauli_str`` contains only ``'I'``, ``'X'``, ``'Y'``, ``'Z'``.
+                         Example: ``[(0.5, 'ZZI'), (-1.0, 'IXI')]``
+
+        Returns:
+            Expectation value as a float.
+        """
         if self.use_shots_for_expval:
-            counts = self.execute(circuit, shots=8192)
-            return expectation_from_counts(counts, hamiltonian)
+            return expectation_from_counts(
+                self.execute_compiled(compiled, params, shots=8192), hamiltonian
+            )
 
         from qiskit.primitives import StatevectorEstimator
-        from qiskit import transpile
 
-        flat_circuit = self._prepare(circuit)
-        native_qc, _ = self._to_backend(flat_circuit)
-        transpiled = transpile(native_qc, self.backend)
-
+        bindings = {compiled.param_map[name]: value for name, value in params.items()}
+        bound_qc = compiled.native.assign_parameters(bindings)
         operator = to_sparse_pauli_op(hamiltonian)
-        
-        estimator = StatevectorEstimator()
-        job = estimator.run([(transpiled, operator)])
-        result = job.result()
 
+        result = StatevectorEstimator().run([(bound_qc, operator)]).result()
         return float(result[0].data.evs)
