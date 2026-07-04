@@ -21,6 +21,7 @@ Example:
 """
 
 from abc import ABC, abstractmethod
+from quantum_or_lib.core.circuit import QCircuit
 
 
 class VQEMixin(ABC):
@@ -69,3 +70,10 @@ class VQEMixin(ABC):
                 'initial_params' (list[float]): suggested initial parameter values.
         """
         return {}
+
+    def get_vqe_state_preparation(self) -> QCircuit:
+        """Default : uniform superposition"""
+        qc = QCircuit(self.num_decision_qubits, name="StatePrep-VQE")
+        for i in range(self.num_decision_qubits):
+            qc.h(i)
+        return qc

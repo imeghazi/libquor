@@ -24,6 +24,7 @@ Example:
 """
 
 from abc import ABC, abstractmethod
+from quantum_or_lib.core.circuit import QCircuit
 
 
 class QAOAMixin(ABC):
@@ -68,3 +69,10 @@ class QAOAMixin(ABC):
         """
         n = self.num_qubits
         return [(1.0, "I" * i + "X" + "I" * (n - i - 1)) for i in range(n)]
+
+    def get_qaoa_state_preparation(self) -> QCircuit:
+        """Default : uniform superposition"""
+        qc = QCircuit(self.num_decision_qubits, name="StatePrep-QAOA")
+        for i in range(self.num_decision_qubits):
+            qc.h(i)
+        return qc
