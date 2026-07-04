@@ -99,7 +99,9 @@ class QAOA(BaseAlgorithm):
 
         # Resolve run-level overrides vs problem defaults
         state_prep = (
-            state_prep if state_prep is not None else self.problem.get_state_preparation
+            state_prep
+            if state_prep is not None
+            else type(self.problem).get_qaoa_state_preparation
         )
         if initial_params is None:
             initial_params = np.random.uniform(0, 2 * np.pi, 2 * p)
@@ -220,7 +222,7 @@ class QAOA(BaseAlgorithm):
         Returns:
             Symbolic QCircuit with Parameter objects as gate angles.
         """
-        qc = state_prep()
+        qc = state_prep(self.problem)
         hamiltonian = self.problem.get_cost_hamiltonian()
         mixer = self.problem.get_mixer_hamiltonian()
 
@@ -264,6 +266,8 @@ class QAOA(BaseAlgorithm):
             QCircuit with measurements, ready for execution or drawing.
         """
         state_prep = (
-            state_prep if state_prep is not None else self.problem.get_state_preparation
+            state_prep
+            if state_prep is not None
+            else type(self.problem).get_qaoa_state_preparation
         )
         return self._build_circuit(state_prep, p, with_measurements=True)

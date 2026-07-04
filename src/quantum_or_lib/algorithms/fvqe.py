@@ -105,7 +105,9 @@ class FVQE(BaseAlgorithm):
         tau = tau if tau is not None else self.problem.get_filter_order()
         ansatz = ansatz if ansatz is not None else self.problem.get_ansatz()
         state_prep = (
-            state_prep if state_prep is not None else self.problem.get_state_preparation
+            state_prep
+            if state_prep is not None
+            else type(self.problem).get_fvqe_state_preparation
         )
         theta = (
             np.copy(initial_params)
@@ -271,7 +273,7 @@ class FVQE(BaseAlgorithm):
         Returns:
             QCircuit with state preparation, ansatz, and measurements.
         """
-        qc = state_prep()
+        qc = state_prep(self.problem)
         ansatz(qc, theta, n, p)
         decision_qubits = self.problem.num_decision_qubits
         qc.measure_all(
@@ -302,7 +304,9 @@ class FVQE(BaseAlgorithm):
         """
         ansatz = ansatz if ansatz is not None else self.problem.get_ansatz()
         state_prep = (
-            state_prep if state_prep is not None else self.problem.get_state_preparation
+            state_prep
+            if state_prep is not None
+            else type(self.problem).get_fvqe_state_preparation
         )
         return self._build_circuit(
             state_prep, theta, self.problem.num_qubits, p, ansatz

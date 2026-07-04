@@ -25,6 +25,7 @@ Example:
 """
 
 from abc import ABC, abstractmethod
+from quantum_or_lib.core.circuit import QCircuit
 from math import pi
 
 
@@ -93,6 +94,11 @@ class FVQEMixin(ABC):
 
         """
         pass
+
+    def get_fvqe_state_preparation(self) -> QCircuit:
+        """Défaut : |0...0⟩, ansatz part de zéro."""
+        n = self.num_qubits
+        return QCircuit(num_qubits=n, num_clbits=n, name="StatePrep-FVQE")
 
     def get_initial_params(p: int):
         """

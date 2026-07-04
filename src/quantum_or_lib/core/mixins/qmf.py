@@ -54,7 +54,7 @@ class QMFMixin(ABC):
         """
         pass
 
-    def get_grover_state_preparation(self) -> QCircuit:
+    def get_qmf_state_preparation(self) -> QCircuit:
         """
         Builds and returns the grover state preparation circuit.
 
@@ -67,7 +67,7 @@ class QMFMixin(ABC):
         decision_qubits = list(range(offset, offset + n))
         offset += n
         phase_flip_qubit = list(range(offset, offset + 1))
-        qc = QCircuit(self.num_decision_qubits + 1, name="GroverStatePrep")
+        qc = QCircuit(self.num_decision_qubits + 1, name="StatePrep-QMF")
         for i in range(len(decision_qubits)):
             qc.h(i)
 

@@ -64,10 +64,14 @@ class AlgorithmConfig:
     def __post_init__(self):
         if not self.name:
             self.name = self.cls.__name__
+
+        def safe(v):
+            return v.__name__ if callable(v) else v
+
         payload = {
             "cls": self.cls.__name__,
-            "init_kwargs": self.init_kwargs,
-            "run_kwargs": self.run_kwargs,
+            "init_kwargs": {k: safe(v) for k, v in self.init_kwargs.items()},
+            "run_kwargs": {k: safe(v) for k, v in self.run_kwargs.items()},
             "runner": self.runner.__class__.__name__ if self.runner else None,
         }
         h = hashlib.md5(_json.dumps(payload, sort_keys=True).encode()).hexdigest()[:8]
