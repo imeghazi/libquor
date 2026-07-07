@@ -44,11 +44,9 @@ class AerRunner(BaseRunner):
 
     def __init__(
         self,
-        method: str = "automatic",
-        max_parallel_threads=0,
-        max_memory_mb=0,
         use_shots_for_expval: bool = False,
         seed: int = None,
+        **kwargs,
     ):
         try:
             from qiskit_aer import AerSimulator
@@ -58,11 +56,9 @@ class AerRunner(BaseRunner):
                 "Install it with: pip install .[qiskit]"
             )
 
-        self.method = method
+        self.args = kwargs
         self.use_shots_for_expval = use_shots_for_expval
         self.seed = seed
-        self.max_parallel_threads = max_parallel_threads
-        self.max_memory_mb = max_memory_mb
         self.backend = self._init_backend()
 
     def _init_backend(self):
@@ -74,22 +70,18 @@ class AerRunner(BaseRunner):
         """
         from qiskit_aer import AerSimulator
 
+        max_threads = self.args["max_parallel_threads"]
+        max_mem = self.args["max_memory_mb"]
         print("Backend: AerRunner")
         print("==================================")
         print("AerRunner initialization")
         print(
-            f"- Maximum number of threads: {None if self.max_parallel_threads == 0 else self.max_parallel_threads}"
+            f"- Maximum number of threads: {None if max_threads == 0 else max_threads}"
         )
-        print(
-            f"- Maximum size of memory: {None if self.max_memory_mb == 0 else self.max_memory_mb}"
-        )
+        print(f"- Maximum size of memory: {None if max_mem == 0 else max_mem}")
         print("==================================")
 
-        kwargs = {
-            "method": self.method,
-            "max_parallel_threads": self.max_parallel_threads,
-            "max_memory_mb": self.max_memory_mb,
-        }
+        kwargs = self.args
         if self.seed is not None:
             kwargs["seed_simulator"] = self.seed
         return AerSimulator(**kwargs)
