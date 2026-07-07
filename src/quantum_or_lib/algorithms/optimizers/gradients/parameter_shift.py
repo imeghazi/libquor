@@ -1,0 +1,40 @@
+import math
+import numpy as np
+from ._base import BaseGradientEstimator
+
+
+def _value(result, key: str) -> float:
+    """Extracts the scalar to differentiate from an EvalResult."""
+    return result.cost if key == "cost" else result.extra[key]
+
+
+class ParameterShift(BaseGradientEstimator):
+    """
+    Parameter shift rule gradient estimator for parametrized quantum circuits
+    with generators of eigenvalues ±1/2 (e.g. Pauli rotations).
+
+    Exact (not an approximation) for gates satisfying this condition, at the
+    cost of two extra circuit evaluations per parameter.
+    """
+
+    def estimate(self, evaluator, theta: np.ndarray, key: str = "cost") -> np.ndarray:
+        """
+        Estimates the gradient via the shift rule: for each parameter,
+        evaluates the objective at theta_i ± pi/2 and takes half the
+        difference.
+
+        Args:
+            evaluator: callable(theta) -> EvalResult.
+            theta:     point at which to estimate the gradient.
+            key:       "cost" or an EvalResult.extra key to differentiate.
+
+        Returns:
+            Gradient array, same shape as theta.
+        """
+        grad = np.zeros_like(theta)
+        for i in range(len(theta)):
+            t_plus, t_minus = theta.copy(), theta.copy()
+            t_plus[i] += math.pi / 2
+            t_minus[i] -= math.pi / 2
+            grad[i] = (_value(evaluator(t_plus), key) - _value(evaluator(t_minus), key)) / 2
+        return grad
