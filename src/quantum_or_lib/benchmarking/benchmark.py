@@ -180,13 +180,6 @@ class Benchmark:
         print(f"  Output     : {self._parquet_path}")
         print(f"{'=' * 60}\n")
 
-        # outer_bar = tqdm(
-        #     self._instances,
-        #     desc="Instances",
-        #     unit="instance",
-        #     bar_format="{l_bar}{bar}| {n}/{total} [{elapsed}<{remaining}]",
-        # )
-
         for i, instance in enumerate(self._instances):
             instance_id = self._get_instance_id(instance)
             optimal_cost = None

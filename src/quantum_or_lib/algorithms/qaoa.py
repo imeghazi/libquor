@@ -13,9 +13,9 @@ Usage:
     algorithm = QAOA(
         problem=my_problem,
         runner=my_runner,
-        optimizer=lambda f, x0, maxiter=None: minimize(
+        optimizer=lambda f, x0, max_eval=None: minimize(
             f, x0, method='COBYLA',
-            options={'maxiter': maxiter} if maxiter else {}
+            options={'max_eval': max_eval} if max_eval else {}
         ),
     )
     result = algorithm.run(p=3, num_shots=1024)
@@ -27,11 +27,12 @@ Usage:
 import numpy as np
 from tqdm import tqdm
 from quantum_or_lib.algorithms._base import BaseAlgorithm
-from quantum_or_lib.algorithms._result import OptimizationResult
+from quantum_or_lib.algorithms._result import OptimizationResult, EvalResult
 from quantum_or_lib.core.mixins.qaoa import QAOAMixin
 from quantum_or_lib.core.output import OutputLevel
 from quantum_or_lib.core.circuit import QCircuit
 from quantum_or_lib.core.parameter import Parameter
+from quantum_or_lib.algorithms.optimizers.scipy_optimizer import ScipyOptimizer
 
 
 class QAOA(BaseAlgorithm):
@@ -39,13 +40,12 @@ class QAOA(BaseAlgorithm):
     QAOA with injectable classical optimizer and configurable state preparation.
     """
 
-    def __init__(self, problem, runner, optimizer):
+    def __init__(self, problem, runner, optimizer=None):
         """
         Args:
             problem:   QuantumOptimizationProblem implementing QAOAMixin.
             runner:    runner providing compile(), execute_compiled(), expectation_value_compiled().
-            optimizer: callable(objective_fn, initial_params, maxiter=None) -> result.
-                       result.x must contain the optimal parameters.
+            optimizer: BaseOptimizer instance. Defaults to ScipyOptimizer(method="COBYLA").
 
         Raises:
             TypeError: if problem does not implement QAOAMixin.
@@ -56,7 +56,7 @@ class QAOA(BaseAlgorithm):
                 f"Got {type(problem).__name__}."
             )
         super().__init__(problem, runner)
-        self.optimizer = optimizer
+        self.optimizer = optimizer or ScipyOptimizer(method="COBYLA")
 
     def run(
         self,
@@ -64,7 +64,8 @@ class QAOA(BaseAlgorithm):
         num_shots: int = 1024,
         initial_params: np.ndarray = None,
         state_prep: callable = None,
-        num_iterations: int = None,
+        max_eval: int = None,
+        optimizer=None,
         output_level: OutputLevel = OutputLevel.COMPACT,
     ) -> OptimizationResult:
         """
@@ -77,7 +78,9 @@ class QAOA(BaseAlgorithm):
                             Defaults to random uniform in [0, 2π].
             state_prep:     callable() -> QCircuit.
                             Defaults to problem.get_state_preparation.
-            num_iterations: maximum optimizer calls (also controls progress bar).
+            max_eval:       budget on the total number of calls. Used for progress bar when set.
+            optimizer:      BaseOptimizer instance.
+                            Defaults to the instance's optimizer.
             output_level:   OutputLevel.SILENT  — no output (benchmarks).
                             OutputLevel.COMPACT — progress bar only (default).
                             OutputLevel.VERBOSE — progress bar + energy per call.
@@ -88,16 +91,17 @@ class QAOA(BaseAlgorithm):
             energy_history, optimal_params.
 
         Raises:
-            ValueError: if p, num_shots, or num_iterations are not positive.
+            ValueError: if p, num_shots, or max_eval are not positive.
         """
         if p <= 0:
             raise ValueError(f"p must be positive, got {p}.")
         if num_shots <= 0:
             raise ValueError(f"num_shots must be positive, got {num_shots}.")
-        if num_iterations is not None and num_iterations <= 0:
-            raise ValueError(f"num_iterations must be positive, got {num_iterations}.")
+        if max_eval is not None and max_eval <= 0:
+            raise ValueError(f"max_eval must be positive, got {max_eval}.")
 
-        # Resolve run-level overrides vs problem defaults
+        optimizer = optimizer or self.optimizer
+
         state_prep = (
             state_prep
             if state_prep is not None
@@ -118,9 +122,7 @@ class QAOA(BaseAlgorithm):
             print(f"\n[QAOA — {self.problem.name}]")
         if show_verbose:
             num_iter_str = (
-                str(num_iterations)
-                if num_iterations is not None
-                else "until convergence"
+                str(max_eval) if max_eval is not None else "until convergence"
             )
             print(
                 f"Layers: {p}  |  Params: {2 * p}  |  Shots: {num_shots}  |  Max calls: {num_iter_str}"
@@ -144,42 +146,37 @@ class QAOA(BaseAlgorithm):
 
         # Build and compile symbolic circuit once (without measurements for expectation value)
         symbolic_circuit = self._build_circuit(state_prep, p, with_measurements=False)
-        compiled = self.runner.compile(symbolic_circuit)
+        compiled_circuit = self.runner.compile(symbolic_circuit)
+
+        pbar = tqdm(
+            total=max_eval,
+            desc="  Optimising",
+            disable=show_silent,
+        )
 
         def param_bindings(params: np.ndarray) -> dict:
             return {f"gamma_{i}": float(params[i]) for i in range(p)} | {
                 f"beta_{i}": float(params[p + i]) for i in range(p)
             }
 
-        pbar = tqdm(
-            total=num_iterations,
-            desc="  Optimising",
-            unit="call",
-            disable=show_silent,
-            bar_format="{l_bar}{bar}| {n}/{total} calls [{elapsed}<{remaining}, {rate_fmt}]"
-            if num_iterations
-            else "{l_bar}{bar}| {n} calls [{elapsed}, {rate_fmt}]",
-        )
-
-        def objective(params):
+        def evaluate(theta) -> EvalResult:
             energy = self.runner.expectation_value_compiled(
-                compiled, param_bindings(params), hamiltonian
+                compiled_circuit, param_bindings(theta), hamiltonian
             )
-            energy_history.append(float(energy))
-            pbar.set_postfix(energy=f"{energy:.4f}")
+            return EvalResult(cost=float(energy))
+
+        def log_callback(theta, result):
+            energy_history.append(result.cost)
+            pbar.set_postfix(energy=f"{result.cost:.4f}")
+            if show_verbose:
+                tqdm.write(
+                    f"  [Call {len(energy_history):4d}]  energy={result.cost:.6f}"
+                )
             pbar.update(1)
 
-            if show_verbose:
-                tqdm.write(f"  [Call {len(energy_history):4d}]  energy={energy:.6f}")
-            if show_debug:
-                tqdm.write(
-                    f"    gamma={np.round(params[:p], 3)}  beta={np.round(params[p:], 3)}"
-                )
-
-            return energy
-
-        opt_result = self.optimizer(objective, initial_params, maxiter=num_iterations)
-        optimal_params = opt_result.x
+        optimal_params = optimizer.optimize(
+            evaluate, initial_params, max_eval, callback=log_callback
+        )
         pbar.close()
 
         # Final sampling with measurements

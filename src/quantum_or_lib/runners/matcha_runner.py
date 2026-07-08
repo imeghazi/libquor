@@ -37,7 +37,7 @@ class MatchaRunner(BaseRunner):
             "MatchaRunner is not supported cause of internal issue for now "
             "(upstream QMatchaTea incompatibility with Qiskit 1.0+)."
         )
-        
+
         try:
             from qmatchatea import QCConvergenceParameters
         except ImportError:
@@ -45,6 +45,8 @@ class MatchaRunner(BaseRunner):
                 "qmatchatea is required for MatchaRunner. "
                 "Install it with: pip install .[matcha]"
             )
+        print("Backend: MatchRunner")
+        print("==================================")
 
         self.ansatz = ansatz
         self.max_bond_dimension = max_bond_dimension
@@ -54,6 +56,7 @@ class MatchaRunner(BaseRunner):
 
     def _init_convergence_params(self):
         from qmatchatea import QCConvergenceParameters
+
         return QCConvergenceParameters(
             max_bond_dimension=self.max_bond_dimension,
             cut_ratio=self.cut_ratio,
@@ -69,43 +72,57 @@ class MatchaRunner(BaseRunner):
         native_qc = QuantumCircuit(circuit.num_qubits, circuit.num_clbits)
         param_map = {}
 
-
         for inst in circuit.instructions:
             p_vals = [
-                self._resolve_symbolic_param(p, param_map, lambda name: Parameter(name)) 
+                self._resolve_symbolic_param(p, param_map, lambda name: Parameter(name))
                 for p in inst.params
             ]
-            
+
             q_args = inst.qubits
-            
+
             gate = inst.gate
-            if gate == "h": native_qc.h(*q_args)
-            elif gate == "x": native_qc.x(*q_args)
-            elif gate == "y": native_qc.y(*q_args)
-            elif gate == "z": native_qc.z(*q_args)
-            elif gate == "rx": native_qc.rx(p_vals[0], *q_args)
-            elif gate == "ry": native_qc.ry(p_vals[0], *q_args)
-            elif gate == "rz": native_qc.rz(p_vals[0], *q_args)
-            elif gate == "p": native_qc.p(p_vals[0], *q_args)
-            elif gate == "cx": native_qc.cx(*q_args)
-            elif gate == "cp": native_qc.cp(p_vals[0], *q_args)
-            elif gate == "swap": native_qc.swap(*q_args)
-            elif gate == "ccx": native_qc.ccx(*q_args)
+            if gate == "h":
+                native_qc.h(*q_args)
+            elif gate == "x":
+                native_qc.x(*q_args)
+            elif gate == "y":
+                native_qc.y(*q_args)
+            elif gate == "z":
+                native_qc.z(*q_args)
+            elif gate == "rx":
+                native_qc.rx(p_vals[0], *q_args)
+            elif gate == "ry":
+                native_qc.ry(p_vals[0], *q_args)
+            elif gate == "rz":
+                native_qc.rz(p_vals[0], *q_args)
+            elif gate == "p":
+                native_qc.p(p_vals[0], *q_args)
+            elif gate == "cx":
+                native_qc.cx(*q_args)
+            elif gate == "cp":
+                native_qc.cp(p_vals[0], *q_args)
+            elif gate == "swap":
+                native_qc.swap(*q_args)
+            elif gate == "ccx":
+                native_qc.ccx(*q_args)
             # TO DO MCX
-            elif gate == "cswap": native_qc.cswap(*q_args)
-            elif gate == "barrier": native_qc.barrier(*q_args)
-            elif gate == "measure": native_qc.measure(q_args[0], inst.clbits[0])
+            elif gate == "cswap":
+                native_qc.cswap(*q_args)
+            elif gate == "barrier":
+                native_qc.barrier(*q_args)
+            elif gate == "measure":
+                native_qc.measure(q_args[0], inst.clbits[0])
 
         return native_qc, param_map
 
     # ------------------------------------------------------------------
     # The Parametric Execution Flow (For VQE/FVQE)
-    
+
     def compile(self, circuit: QCircuit) -> CompiledCircuit:
         """Compiles a symbolic circuit once for Matcha."""
         flat_circuit = circuit.flatten()
         native_qc, param_map = self._to_backend(flat_circuit)
-        
+
         return CompiledCircuit(native=native_qc, param_map=param_map)
 
     def execute_compiled(
@@ -120,8 +137,7 @@ class MatchaRunner(BaseRunner):
 
         # Bind parameters
         qiskit_bindings = {
-            compiled.param_map[name]: value 
-            for name, value in params.items()
+            compiled.param_map[name]: value for name, value in params.items()
         }
         bound_qc = compiled.native.assign_parameters(qiskit_bindings)
 
@@ -136,7 +152,7 @@ class MatchaRunner(BaseRunner):
         )
 
         return result.measures
-    
+
     def expectation_value_compiled(
         self, compiled: CompiledCircuit, params: dict[str, float], hamiltonian: list
     ) -> float:
@@ -146,7 +162,7 @@ class MatchaRunner(BaseRunner):
 
     # ------------------------------------------------------------------
     # Standard Execution Flow
-    
+
     def execute(self, circuit: QCircuit, shots: int) -> dict[str, int]:
         """Executes a concrete circuit on Matcha Tea."""
         if shots <= 0:
@@ -168,7 +184,6 @@ class MatchaRunner(BaseRunner):
         )
 
         return result.measures
-    
 
     def expectation_value(self, circuit: QCircuit, hamiltonian: list) -> float:
         """Estimates expectation value from counts."""

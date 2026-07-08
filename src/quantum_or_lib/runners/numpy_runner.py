@@ -10,6 +10,10 @@ class NumpyFastRunner(BaseRunner):
     Hyper-optimized for small parametric circuits (<15 qubits).
     """
 
+    def __init__(self):
+        print("Backend: NumpyFastRunner")
+        print("==================================")
+
     def compile(self, circuit: QCircuit) -> CompiledCircuit:
         flat = self._prepare(circuit)
         self._check_qubit_limit(flat, max_qubits=31)

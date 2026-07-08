@@ -1,0 +1,94 @@
+import numpy as np
+from ._base import BaseOptimizer
+
+
+class BayesianOptimizer(BaseOptimizer):
+    """
+    Gaussian-process-based Bayesian optimizer backed by the
+    bayesian-optimization package. Well suited to expensive, noisy
+    objectives with a small number of parameters.
+
+    Requires the 'bayesian' extra: pip install quantum_or_lib[bayesian]
+    """
+
+    def __init__(
+        self, bounds: tuple = (0, 2 * np.pi), init_points: int = 5, **bo_kwargs
+    ):
+        """
+        Args:
+            bounds:      (low, high) search bounds applied to every
+                         parameter.
+            init_points: number of random exploration points before the
+                         Gaussian process model kicks in.
+            bo_kwargs:   extra keyword arguments forwarded to
+                         BayesianOptimization.
+
+        Raises:
+            ImportError: if bayesian-optimization is not installed.
+        """
+        try:
+            from bayes_opt import BayesianOptimization
+        except ImportError as e:
+            raise ImportError(
+                "BayesianOptimizer requires bayesian-optimization. Install it with: "
+                "pip install quantum_or_lib[bayesian]"
+            ) from e
+        self._BayesianOptimization = BayesianOptimization
+        self.bounds = bounds
+        self.init_points = init_points
+        self.bo_kwargs = bo_kwargs
+
+    @property
+    def num_eval_overhead(self) -> int:
+        return self.init_points + 1  # +1 for the probed theta0 point
+
+    def optimize(self, evaluator, theta0, max_eval, callback=None):
+        """
+        Minimizes EvalResult.cost using Gaussian process optimization.
+        Internally negates the objective since bayes_opt maximizes.
+
+        Args:
+            evaluator:      callable(theta) -> EvalResult.
+            theta0:         initial parameter array (length determines the
+                             number of named dimensions).
+            max_eval:       hard budget on the total number of calls to
+                             `evaluator`.
+            callback:       optional callable(theta, result) invoked on
+                             every objective evaluation.
+
+        Returns:
+            Optimized parameter array.
+        """
+        n = len(theta0)
+
+        names = [f"p{i}" for i in range(n)]
+        pbounds = {name: self.bounds for name in names}
+
+        reserved = self.init_points + 1  # probe point + random warm-up
+        if max_eval < reserved:
+            raise ValueError(
+                f"max_eval={max_eval} is too small for init_points="
+                f"{self.init_points} (needs at least {reserved} evaluations)."
+            )
+        n_iter = max_eval - reserved
+
+        def objective(**kwargs):
+            theta = np.array([kwargs[name] for name in names])
+            result = evaluator(theta)
+            if callback:
+                callback(theta, result)
+            return -result.cost
+
+        optimizer = self._BayesianOptimization(
+            f=objective, pbounds=pbounds, verbose=0, **self.bo_kwargs
+        )
+        optimizer.probe(
+            params={name: float(v) for name, v in zip(names, theta0)}, lazy=True
+        )
+        optimizer.maximize(init_points=self.init_points, n_iter=n_iter)
+        best = optimizer.max["params"]
+        return np.array([best[name] for name in names])
+
+    def config_repr(self) -> str:
+        """Returns a string encoding the search bounds."""
+        return f"BayesianOptimizer(bounds={self.bounds})"

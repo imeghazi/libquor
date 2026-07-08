@@ -66,10 +66,18 @@ class AlgorithmConfig:
             self.name = self.cls.__name__
 
         def safe(v):
-            return v.__name__ if callable(v) else v
+            """Converts a value to a JSON-serializable, stable form for config hashing."""
+            if hasattr(v, "config_repr"):
+                return v.config_repr()
+            if callable(v) and hasattr(v, "__name__"):
+                return v.__name__
+            if isinstance(v, (int, float, str, bool, type(None))):
+                return v
+            return v.__class__.__name__  # fallback: any external object, never raises
 
         payload = {
             "cls": self.cls.__name__,
+            "name": self.name,
             "init_kwargs": {k: safe(v) for k, v in self.init_kwargs.items()},
             "run_kwargs": {k: safe(v) for k, v in self.run_kwargs.items()},
             "runner": self.runner.__class__.__name__ if self.runner else None,

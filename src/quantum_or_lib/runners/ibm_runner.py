@@ -22,6 +22,7 @@ from quantum_or_lib.core.circuit import QCircuit
 
 try:
     from platformdirs import user_config_dir
+
     CONFIG_DIR = Path(user_config_dir("quantum_or_lib"))
 except ImportError:
     if os.name == "nt":
@@ -85,6 +86,8 @@ class IBMRunner(BaseRunner):
                 "Install it with: pip install .[ibm]"
             )
 
+        print("Backend: IBMRunner")
+        print("==================================")
         self.resilience_level = resilience_level
 
         if backend_name is not None and not isinstance(backend_name, str):
@@ -243,34 +246,46 @@ class IBMRunner(BaseRunner):
 
         for inst in flat.instructions:
             p_vals = [
-                self._resolve_symbolic_param(
-                    p, param_map, lambda name: Parameter(name)
-                )
+                self._resolve_symbolic_param(p, param_map, lambda name: Parameter(name))
                 for p in inst.params
             ]
             q_args = inst.qubits
             gate = inst.gate
 
-            if gate == "h": native_qc.h(*q_args)
-            elif gate == "x": native_qc.x(*q_args)
-            elif gate == "y": native_qc.y(*q_args)
-            elif gate == "z": native_qc.z(*q_args)
-            elif gate == "rx": native_qc.rx(p_vals[0], *q_args)
-            elif gate == "ry": native_qc.ry(p_vals[0], *q_args)
-            elif gate == "rz": native_qc.rz(p_vals[0], *q_args)
-            elif gate == "p": native_qc.p(p_vals[0], *q_args)
-            elif gate == "cx": native_qc.cx(*q_args)
-            elif gate == "cp": native_qc.cp(p_vals[0], *q_args)
-            elif gate == "swap": native_qc.swap(*q_args)
-            elif gate == "ccx": native_qc.ccx(*q_args)
-            elif gate == "mcx": native_qc.mcx(*q_args)
-            elif gate == "cswap": native_qc.cswap(*q_args)
-            elif gate == "barrier": native_qc.barrier(*q_args)
-            elif gate == "measure": native_qc.measure(q_args[0], inst.clbits[0])
+            if gate == "h":
+                native_qc.h(*q_args)
+            elif gate == "x":
+                native_qc.x(*q_args)
+            elif gate == "y":
+                native_qc.y(*q_args)
+            elif gate == "z":
+                native_qc.z(*q_args)
+            elif gate == "rx":
+                native_qc.rx(p_vals[0], *q_args)
+            elif gate == "ry":
+                native_qc.ry(p_vals[0], *q_args)
+            elif gate == "rz":
+                native_qc.rz(p_vals[0], *q_args)
+            elif gate == "p":
+                native_qc.p(p_vals[0], *q_args)
+            elif gate == "cx":
+                native_qc.cx(*q_args)
+            elif gate == "cp":
+                native_qc.cp(p_vals[0], *q_args)
+            elif gate == "swap":
+                native_qc.swap(*q_args)
+            elif gate == "ccx":
+                native_qc.ccx(*q_args)
+            elif gate == "mcx":
+                native_qc.mcx(*q_args)
+            elif gate == "cswap":
+                native_qc.cswap(*q_args)
+            elif gate == "barrier":
+                native_qc.barrier(*q_args)
+            elif gate == "measure":
+                native_qc.measure(q_args[0], inst.clbits[0])
 
-        pm = generate_preset_pass_manager(
-            optimization_level=1, backend=self._backend
-        )
+        pm = generate_preset_pass_manager(optimization_level=1, backend=self._backend)
         transpiled = pm.run(native_qc)
         return CompiledCircuit(native=transpiled, param_map=param_map)
 
@@ -304,9 +319,7 @@ class IBMRunner(BaseRunner):
 
         from qiskit_ibm_runtime import SamplerV2 as Sampler
 
-        bindings = {
-            compiled.param_map[name]: value for name, value in params.items()
-        }
+        bindings = {compiled.param_map[name]: value for name, value in params.items()}
         bound_qc = compiled.native.assign_parameters(bindings)
 
         result = Sampler(mode=self._backend).run([bound_qc], shots=shots).result()
@@ -339,9 +352,7 @@ class IBMRunner(BaseRunner):
         """
         from qiskit_ibm_runtime import EstimatorV2 as Estimator
 
-        bindings = {
-            compiled.param_map[name]: value for name, value in params.items()
-        }
+        bindings = {compiled.param_map[name]: value for name, value in params.items()}
         bound_qc = compiled.native.assign_parameters(bindings)
 
         operator = to_sparse_pauli_op(hamiltonian)

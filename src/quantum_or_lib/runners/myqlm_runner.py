@@ -43,6 +43,9 @@ class MyQlmRunner(BaseRunner):
                 "Install it with: pip install .[myqlm]"
             )
 
+        print("Backend: MyQlmRunner")
+        print("==================================")
+
         self.qpu_name = qpu_name
         self.qpu = self._init_qpu(qpu_name)
 
@@ -60,8 +63,10 @@ class MyQlmRunner(BaseRunner):
         """
         if qpu_name == "PyLinalg":
             from qat.qpus import PyLinalg
+
             return PyLinalg()
         from qat.qpus import get_default_qpu
+
         return get_default_qpu()
 
     def compile(self, circuit: QCircuit) -> CompiledCircuit:
@@ -100,19 +105,32 @@ class MyQlmRunner(BaseRunner):
             q_args = [qreg[i] for i in inst.qubits]
             gate = inst.gate
 
-            if gate == "h": prog.apply(qlm.H, *q_args)
-            elif gate == "x": prog.apply(qlm.X, *q_args)
-            elif gate == "y": prog.apply(qlm.Y, *q_args)
-            elif gate == "z": prog.apply(qlm.Z, *q_args)
-            elif gate == "rx": prog.apply(qlm.RX(p_vals[0]), *q_args)
-            elif gate == "ry": prog.apply(qlm.RY(p_vals[0]), *q_args)
-            elif gate == "rz": prog.apply(qlm.RZ(p_vals[0]), *q_args)
-            elif gate == "p": prog.apply(qlm.PH(p_vals[0]), *q_args)
-            elif gate == "cx": prog.apply(qlm.CNOT, *q_args)
-            elif gate == "cp": prog.apply(qlm.PH(p_vals[0]).ctrl(), *q_args)
-            elif gate == "swap": prog.apply(qlm.SWAP, *q_args)
-            elif gate == "ccx": prog.apply(qlm.CCNOT, *q_args)
-            elif gate == "cswap": prog.apply(qlm.SWAP.ctrl(), *q_args)
+            if gate == "h":
+                prog.apply(qlm.H, *q_args)
+            elif gate == "x":
+                prog.apply(qlm.X, *q_args)
+            elif gate == "y":
+                prog.apply(qlm.Y, *q_args)
+            elif gate == "z":
+                prog.apply(qlm.Z, *q_args)
+            elif gate == "rx":
+                prog.apply(qlm.RX(p_vals[0]), *q_args)
+            elif gate == "ry":
+                prog.apply(qlm.RY(p_vals[0]), *q_args)
+            elif gate == "rz":
+                prog.apply(qlm.RZ(p_vals[0]), *q_args)
+            elif gate == "p":
+                prog.apply(qlm.PH(p_vals[0]), *q_args)
+            elif gate == "cx":
+                prog.apply(qlm.CNOT, *q_args)
+            elif gate == "cp":
+                prog.apply(qlm.PH(p_vals[0]).ctrl(), *q_args)
+            elif gate == "swap":
+                prog.apply(qlm.SWAP, *q_args)
+            elif gate == "ccx":
+                prog.apply(qlm.CCNOT, *q_args)
+            elif gate == "cswap":
+                prog.apply(qlm.SWAP.ctrl(), *q_args)
             elif gate == "measure":
                 c_args = [creg[i] for i in inst.clbits]
                 prog.measure(q_args, c_args)
@@ -187,9 +205,7 @@ class MyQlmRunner(BaseRunner):
                     q_indices.append(i)
             obs.add_term(Term(coef, op_str, q_indices))
 
-        result = self.qpu.submit(
-            bound_circ.to_job(job_type="OBS", observable=obs)
-        )
+        result = self.qpu.submit(bound_circ.to_job(job_type="OBS", observable=obs))
         return float(result.value)
 
     def _parse_counts(self, result, num_qubits: int) -> dict[str, int]:

@@ -50,6 +50,9 @@ class PennyLaneRunner(BaseRunner):
                 "Install it with: pip install pennylane pennylane-lightning"
             )
 
+        print("Backend: PennyLaneRunner")
+        print("==================================")
+
         self.device_name = device_name
 
     def compile(self, circuit: QCircuit) -> CompiledCircuit:
@@ -80,9 +83,7 @@ class PennyLaneRunner(BaseRunner):
         apply_gates = self._build_gate_closure(flat)
 
         measured_wires = [
-            inst.qubits[0]
-            for inst in flat.instructions
-            if inst.gate == "measure"
+            inst.qubits[0] for inst in flat.instructions if inst.gate == "measure"
         ] or list(range(flat.num_qubits))
 
         native = {
@@ -202,25 +203,37 @@ class PennyLaneRunner(BaseRunner):
                     continue
 
                 q_args = inst.qubits
-                p_vals = [
-                    self._resolve_numeric_param(p, params) for p in inst.params
-                ]
+                p_vals = [self._resolve_numeric_param(p, params) for p in inst.params]
                 gate = inst.gate
 
-                if gate == "h": qml.Hadamard(wires=q_args[0])
-                elif gate == "x": qml.PauliX(wires=q_args[0])
-                elif gate == "y": qml.PauliY(wires=q_args[0])
-                elif gate == "z": qml.PauliZ(wires=q_args[0])
-                elif gate == "rx": qml.RX(p_vals[0], wires=q_args[0])
-                elif gate == "ry": qml.RY(p_vals[0], wires=q_args[0])
-                elif gate == "rz": qml.RZ(p_vals[0], wires=q_args[0])
-                elif gate == "p": qml.PhaseShift(p_vals[0], wires=q_args[0])
-                elif gate == "cx": qml.CNOT(wires=q_args)
-                elif gate == "cp": qml.ControlledPhaseShift(p_vals[0], wires=q_args)
-                elif gate == "swap": qml.SWAP(wires=q_args)
-                elif gate == "ccx": qml.Toffoli(wires=q_args)
-                elif gate == "mcx": qml.MultiControlledX(wires=q_args)
-                elif gate == "cswap": qml.CSWAP(wires=q_args)
+                if gate == "h":
+                    qml.Hadamard(wires=q_args[0])
+                elif gate == "x":
+                    qml.PauliX(wires=q_args[0])
+                elif gate == "y":
+                    qml.PauliY(wires=q_args[0])
+                elif gate == "z":
+                    qml.PauliZ(wires=q_args[0])
+                elif gate == "rx":
+                    qml.RX(p_vals[0], wires=q_args[0])
+                elif gate == "ry":
+                    qml.RY(p_vals[0], wires=q_args[0])
+                elif gate == "rz":
+                    qml.RZ(p_vals[0], wires=q_args[0])
+                elif gate == "p":
+                    qml.PhaseShift(p_vals[0], wires=q_args[0])
+                elif gate == "cx":
+                    qml.CNOT(wires=q_args)
+                elif gate == "cp":
+                    qml.ControlledPhaseShift(p_vals[0], wires=q_args)
+                elif gate == "swap":
+                    qml.SWAP(wires=q_args)
+                elif gate == "ccx":
+                    qml.Toffoli(wires=q_args)
+                elif gate == "mcx":
+                    qml.MultiControlledX(wires=q_args)
+                elif gate == "cswap":
+                    qml.CSWAP(wires=q_args)
 
         return apply_gates
 
@@ -243,9 +256,12 @@ class PennyLaneRunner(BaseRunner):
         for coef, pauli_str in hamiltonian:
             obs_list = []
             for wire, char in enumerate(pauli_str):
-                if char == "X": obs_list.append(qml.PauliX(wire))
-                elif char == "Y": obs_list.append(qml.PauliY(wire))
-                elif char == "Z": obs_list.append(qml.PauliZ(wire))
+                if char == "X":
+                    obs_list.append(qml.PauliX(wire))
+                elif char == "Y":
+                    obs_list.append(qml.PauliY(wire))
+                elif char == "Z":
+                    obs_list.append(qml.PauliZ(wire))
 
             if not obs_list:
                 obs_list.append(qml.Identity(0))
