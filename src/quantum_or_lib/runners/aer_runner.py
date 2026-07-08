@@ -72,6 +72,7 @@ class AerRunner(BaseRunner):
 
         max_threads = self.args["max_parallel_threads"]
         max_mem = self.args["max_memory_mb"]
+
         print("Backend: AerRunner")
         print("==================================")
         print("AerRunner initialization")

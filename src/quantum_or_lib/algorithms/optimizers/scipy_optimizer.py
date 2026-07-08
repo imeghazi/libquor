@@ -32,29 +32,35 @@ class ScipyOptimizer(BaseOptimizer):
         self.method = method
         self.scipy_options = scipy_options
 
-    def optimize(self, evaluator, theta0, num_iterations, callback=None):
+    def optimize(self, evaluator, theta0, max_eval, callback=None):
         """
         Minimizes EvalResult.cost using scipy.optimize.minimize.
 
         Args:
             evaluator:      callable(theta) -> EvalResult.
             theta0:         initial parameter array.
-            num_iterations: passed as `maxiter` to scipy.
+            max_eval:       hard budget on the total number of calls to
+                             `evaluator`.
             callback:       optional callable(theta, result) invoked on
                              every objective evaluation.
 
         Returns:
             Optimized parameter array.
         """
+
         def objective(theta):
             result = evaluator(theta)
             if callback:
                 callback(theta, result)
             return result.cost
 
+        fev_key = "maxfev" if self.method in ("Nelder-Mead", "Powell") else "maxiter"
+
         res = self._minimize(
-            objective, theta0, method=self.method,
-            options={"maxiter": num_iterations, **self.scipy_options},
+            objective,
+            theta0,
+            method=self.method,
+            options={fev_key: max_eval, **self.scipy_options},
         )
         return res.x
 

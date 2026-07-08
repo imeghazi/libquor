@@ -44,12 +44,15 @@ class FilteredNaturalGradient(BaseOptimizer):
                 callback(theta, result)
 
             filtered_F = result.extra["filtered_F"]
-            denom = 4 * math.sqrt(filtered_F ** 2)
+            denom = 4 * math.sqrt(filtered_F**2)
             if denom == 0:
                 continue
 
             lr = denom / filtered_F
-            grad = -self.gradient_estimator.estimate(evaluator, theta, key="filtered_F") / denom
+            grad = (
+                -self.gradient_estimator.estimate(evaluator, theta, key="filtered_F")
+                / denom
+            )
             theta = theta - lr * grad
         return theta
 

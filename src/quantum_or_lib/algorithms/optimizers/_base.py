@@ -15,6 +15,16 @@ class BaseOptimizer(ABC):
     to plug in a custom optimizer defined outside the library.
     """
 
+    @property
+    def num_eval_overhead(self) -> int:
+        """
+        Number of extra evaluator calls this optimizer performs before/
+        outside its `num_iterations` optimization steps (e.g. warm-up
+        sampling). Used by callers to size progress bars correctly.
+        Defaults to 0 — override for optimizers with a warm-up phase.
+        """
+        return 0
+
     @abstractmethod
     def optimize(
         self,
@@ -31,9 +41,10 @@ class BaseOptimizer(ABC):
                        for the given parameters and returns the objective
                        value plus any algorithm-specific extras.
             theta0:    initial parameter array.
-            num_iterations: budget for the optimizer (meaning is
-                       optimizer-specific: gradient steps, function
-                       evaluations, etc.).
+            max_eval:  hard budget on the total number of calls to
+                       `evaluator` this method may perform, including
+                       any warm-up, probing, or preprocessing calls.
+                       Implementations must not exceed this budget.
             callback:  optional callable(theta, result) invoked after each
                        evaluator call, used for logging and progress bars.
 

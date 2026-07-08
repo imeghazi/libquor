@@ -77,6 +77,7 @@ class AlgorithmConfig:
 
         payload = {
             "cls": self.cls.__name__,
+            "name": self.name,
             "init_kwargs": {k: safe(v) for k, v in self.init_kwargs.items()},
             "run_kwargs": {k: safe(v) for k, v in self.run_kwargs.items()},
             "runner": self.runner.__class__.__name__ if self.runner else None,

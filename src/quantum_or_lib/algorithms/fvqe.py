@@ -15,7 +15,7 @@ Usage:
     from quantum_or_lib.algorithms.fvqe import FVQE
 
     algorithm = FVQE(problem=my_problem, runner=my_runner)
-    result = algorithm.run(p=3, maxiter=100, num_shots=1024)
+    result = algorithm.run(p=3, max_eval=100, num_shots=1024)
 
     # Override ansatz or state_prep for a specific run (e.g. benchmarking):
     result = algorithm.run(p=3, ansatz=custom_ansatz, state_prep=warm_start)
@@ -30,8 +30,12 @@ from quantum_or_lib.core.mixins.fvqe import FVQEMixin
 from quantum_or_lib.core.output import OutputLevel
 from quantum_or_lib.core.circuit import QCircuit
 from quantum_or_lib.core.parameter import Parameter
-from quantum_or_lib.algorithms.optimizers.f_natural_gradient import FilteredNaturalGradient
-from quantum_or_lib.algorithms.optimizers.gradients.parameter_shift import ParameterShift
+from quantum_or_lib.algorithms.optimizers.f_natural_gradient import (
+    FilteredNaturalGradient,
+)
+from quantum_or_lib.algorithms.optimizers.gradients.parameter_shift import (
+    ParameterShift,
+)
 
 
 class FVQE(BaseAlgorithm):
@@ -43,12 +47,12 @@ class FVQE(BaseAlgorithm):
         2. Problem default via get_ansatz() / get_state_preparation().
     """
 
-    def __init__(self, problem, runner):
+    def __init__(self, problem, runner, optimizer=None):
         """
         Args:
             problem: QuantumOptimizationProblem implementing FVQEMixin.
             runner:  runner providing compile(), execute_compiled().
-            optimizer: BaseOptimizer instance. Defaults to FilteredNaturalGradient(ParameterShift()), 
+            optimizer: BaseOptimizer instance. Defaults to FilteredNaturalGradient(ParameterShift()),
                     the algorithm's native update rule from Amaro et al. (2022).
 
         Raises:
@@ -60,12 +64,12 @@ class FVQE(BaseAlgorithm):
                 f"Got {type(problem).__name__}."
             )
         super().__init__(problem, runner)
-        self.optimizer =  optimizer or FilteredNaturalGradient(ParameterShift())
+        self.optimizer = optimizer or FilteredNaturalGradient(ParameterShift())
 
     def run(
         self,
         p: int = 1,
-        maxiter: int = 100,
+        max_eval: int = 100,
         num_shots: int = 1024,
         initial_params: np.ndarray = None,
         tau: int = None,
@@ -79,7 +83,7 @@ class FVQE(BaseAlgorithm):
 
         Args:
             p:              number of ansatz layers.
-            maxiter: total number of gradient update steps.
+            max_eval:       budget on the total number of calls. Used for progress bar when set.
             num_shots:      number of shots per circuit execution.
             initial_params: initial theta, shape (num_qubits * p,).
                             Defaults to problem.get_initial_params(p).
@@ -100,12 +104,12 @@ class FVQE(BaseAlgorithm):
             energy_history, optimal_params.
 
         Raises:
-            ValueError: if p, maxiter, or num_shots are not positive.
+            ValueError: if p, max_eval, or num_shots are not positive.
         """
         if p <= 0:
             raise ValueError(f"p must be positive, got {p}.")
-        if maxiter <= 0:
-            raise ValueError(f"maxiter must be positive, got {maxiter}.")
+        if max_eval <= 0:
+            raise ValueError(f"max_eval must be positive, got {max_eval}.")
         if num_shots <= 0:
             raise ValueError(f"num_shots must be positive, got {num_shots}.")
 
@@ -137,21 +141,29 @@ class FVQE(BaseAlgorithm):
         if show_verbose:
             print(
                 f"Qubits: {n}  |  Layers: {p}  |  Params: {num_params}"
-                f"  |  tau: {tau}  |  Iterations: {maxiter}"
+                f"  |  tau: {tau}  |  Iterations: {max_eval}"
             )
             print(f"Initial parameters: {theta}")
 
         # Build and compile symbolic circuit once
         symbolic_names = [f"th_{i}" for i in range(num_params)]
         parameters = [Parameter(symbolic_names[i]) for i in range(num_params)]
-        abstract_qc = self._build_circuit(state_prep, parameters, n, p, ansatz)
-        compiled_qc = self.runner.compile(abstract_qc)
+        symbolic_circuit = self._build_circuit(state_prep, parameters, n, p, ansatz)
+        compiled_circuit = self.runner.compile(symbolic_circuit)
 
-        def bindings(values: np.ndarray) -> dict:
+        pbar = tqdm(
+            total=max_eval,
+            desc="  Optimising",
+            disable=show_silent,
+        )
+
+        def param_bindings(values: np.ndarray) -> dict:
             return {symbolic_names[i]: values[i] for i in range(num_params)}
 
         def evaluate(theta) -> EvalResult:
-            counts = self.runner.execute_compiled(compiled_qc, bindings(theta), num_shots)
+            counts = self.runner.execute_compiled(
+                compiled_circuit, param_bindings(theta), num_shots
+            )
             avg_cost, filtered_F = 0.0, 0.0
             for b, occur in counts.items():
                 prob = occur / num_shots
@@ -159,8 +171,9 @@ class FVQE(BaseAlgorithm):
                 avg_cost += prob * cost
                 filtered_F += occur * (cost ** (-tau))
             filtered_F /= num_shots
-            return EvalResult(cost=avg_cost, counts=counts, extra={"filtered_F": filtered_F})
-
+            return EvalResult(
+                cost=avg_cost, counts=counts, extra={"filtered_F": filtered_F}
+            )
 
         def log_callback(theta, result):
             energy_history.append(result.cost)
@@ -171,11 +184,15 @@ class FVQE(BaseAlgorithm):
                 tqdm.write(f"    F={result.extra['filtered_F']:.6f}")
             pbar.update(1)
 
-        optimal_params = optimizer.optimize(evaluate, theta, maxiter, callback=log_callback)
+        optimal_params = optimizer.optimize(
+            evaluate, theta, max_eval, callback=log_callback
+        )
         pbar.close()
 
         final = evaluate(optimal_params)
-        best_bitstring = min(final.counts, key=lambda b: self.problem.cost(self.problem.decode(b)))
+        best_bitstring = min(
+            final.counts, key=lambda b: self.problem.cost(self.problem.decode(b))
+        )
         best_cost = self.problem.cost(self.problem.decode(best_bitstring))
 
         if not show_silent:

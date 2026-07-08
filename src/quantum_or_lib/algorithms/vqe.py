@@ -65,7 +65,7 @@ class VQE(BaseAlgorithm):
         num_shots: int = 1024,
         initial_params: np.ndarray = None,
         state_prep=None,
-        maxiter: int = None,
+        max_eval: int = None,
         optimizer=None,
         output_level: OutputLevel = OutputLevel.COMPACT,
     ) -> OptimizationResult:
@@ -77,7 +77,7 @@ class VQE(BaseAlgorithm):
             num_shots:      number of shots for final sampling.
             initial_params: initial theta, shape (num_qubits * p,).
             state_prep:     optional state preparation callable.
-            maxiter:        maximum optimizer calls. Used for progress bar when set.
+            max_eval:       budget on the total number of calls. Used for progress bar when set.
             optimizer:      BaseOptimizer instance.
                             Defaults to the instance's optimizer.
             output_level:   OutputLevel.SILENT  — no output (benchmarks).
@@ -96,8 +96,8 @@ class VQE(BaseAlgorithm):
             raise ValueError(f"p must be positive, got {p}.")
         if num_shots <= 0:
             raise ValueError(f"num_shots must be positive, got {num_shots}.")
-        if maxiter is not None and maxiter <= 0:
-            raise ValueError(f"maxiter must be positive, got {maxiter}.")
+        if max_eval is not None and max_eval <= 0:
+            raise ValueError(f"maxiter must be positive, got {max_eval}.")
 
         show_silent = output_level == OutputLevel.SILENT
         show_verbose = output_level in (OutputLevel.VERBOSE, OutputLevel.DEBUG)
@@ -114,39 +114,45 @@ class VQE(BaseAlgorithm):
                 "initial_params", np.random.uniform(0, 2 * np.pi, n * p)
             )
 
-        
         hamiltonian = self.problem.get_hamiltonian()
         energy_history = []
 
-
         print(f"\n[VQE — {self.problem.name}]")
         if show_verbose:
-            maxiter_str = str(maxiter) if maxiter is not None else "until convergence"
+            maxeval_str = str(max_eval) if max_eval is not None else "until convergence"
             print(
-                f"Qubits: {n}  |  Layers: {p}  |  Params: {n * p}  |  Shots: {num_shots}  |  Max calls: {maxiter_str}"
+                f"Qubits: {n}  |  Layers: {p}  |  Params: {n * p}  |  Shots: {num_shots}  |  Max calls: {maxeval_str}"
             )
 
         if show_debug:
             circuit = self.build_circuit(state_prep, initial_params, n, p)
             circuit.draw(output="mpl", filename="./img/circuit-vqe.png", scale=0.2)
 
+        pbar = tqdm(
+            total=max_eval,
+            desc="  Optimising",
+            disable=False,
+        )
+
         def evaluate(theta) -> EvalResult:
             circuit = self._build_circuit(state_prep, theta, n, p)
             energy = self.runner.expectation_value(circuit, hamiltonian)
             return EvalResult(cost=float(energy))
-
-        pbar = tqdm(total=maxiter, desc="  Optimising", disable=False)
 
         def log_callback(theta, result):
             energy_history.append(result.cost)
             pbar.set_postfix(energy=f"{result.cost:.4f}")
             pbar.update(1)
 
-        optimal_params = optimizer.optimize(evaluate, initial_params, maxiter, callback=log_callback)
+        optimal_params = optimizer.optimize(
+            evaluate, initial_params, max_eval, callback=log_callback
+        )
         pbar.close()
 
         final = evaluate(optimal_params)
-        best_bitstring = min(final.counts, key=lambda b: self.problem.cost(self.problem.decode(b)))
+        best_bitstring = min(
+            final.counts, key=lambda b: self.problem.cost(self.problem.decode(b))
+        )
         best_cost = self.problem.cost(self.problem.decode(best_bitstring))
 
         if not show_silent:

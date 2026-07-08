@@ -13,9 +13,9 @@ Usage:
     algorithm = QAOA(
         problem=my_problem,
         runner=my_runner,
-        optimizer=lambda f, x0, maxiter=None: minimize(
+        optimizer=lambda f, x0, max_eval=None: minimize(
             f, x0, method='COBYLA',
-            options={'maxiter': maxiter} if maxiter else {}
+            options={'max_eval': max_eval} if max_eval else {}
         ),
     )
     result = algorithm.run(p=3, num_shots=1024)
@@ -40,7 +40,7 @@ class QAOA(BaseAlgorithm):
     QAOA with injectable classical optimizer and configurable state preparation.
     """
 
-    def __init__(self, problem, runner, optimizer):
+    def __init__(self, problem, runner, optimizer=None):
         """
         Args:
             problem:   QuantumOptimizationProblem implementing QAOAMixin.
@@ -64,7 +64,8 @@ class QAOA(BaseAlgorithm):
         num_shots: int = 1024,
         initial_params: np.ndarray = None,
         state_prep: callable = None,
-        maxiter: int = None,
+        max_eval: int = None,
+        optimizer=None,
         output_level: OutputLevel = OutputLevel.COMPACT,
     ) -> OptimizationResult:
         """
@@ -77,7 +78,7 @@ class QAOA(BaseAlgorithm):
                             Defaults to random uniform in [0, 2π].
             state_prep:     callable() -> QCircuit.
                             Defaults to problem.get_state_preparation.
-            maxiter: maximum optimizer calls (also controls progress bar).
+            max_eval:       budget on the total number of calls. Used for progress bar when set.
             optimizer:      BaseOptimizer instance.
                             Defaults to the instance's optimizer.
             output_level:   OutputLevel.SILENT  — no output (benchmarks).
@@ -90,14 +91,14 @@ class QAOA(BaseAlgorithm):
             energy_history, optimal_params.
 
         Raises:
-            ValueError: if p, num_shots, or maxiter are not positive.
+            ValueError: if p, num_shots, or max_eval are not positive.
         """
         if p <= 0:
             raise ValueError(f"p must be positive, got {p}.")
         if num_shots <= 0:
             raise ValueError(f"num_shots must be positive, got {num_shots}.")
-        if maxiter is not None and maxiter <= 0:
-            raise ValueError(f"maxiter must be positive, got {maxiter}.")
+        if max_eval is not None and max_eval <= 0:
+            raise ValueError(f"max_eval must be positive, got {max_eval}.")
 
         optimizer = optimizer or self.optimizer
 
@@ -121,9 +122,7 @@ class QAOA(BaseAlgorithm):
             print(f"\n[QAOA — {self.problem.name}]")
         if show_verbose:
             num_iter_str = (
-                str(maxiter)
-                if maxiter is not None
-                else "until convergence"
+                str(max_eval) if max_eval is not None else "until convergence"
             )
             print(
                 f"Layers: {p}  |  Params: {2 * p}  |  Shots: {num_shots}  |  Max calls: {num_iter_str}"
@@ -147,7 +146,13 @@ class QAOA(BaseAlgorithm):
 
         # Build and compile symbolic circuit once (without measurements for expectation value)
         symbolic_circuit = self._build_circuit(state_prep, p, with_measurements=False)
-        compiled = self.runner.compile(symbolic_circuit)
+        compiled_circuit = self.runner.compile(symbolic_circuit)
+
+        pbar = tqdm(
+            total=max_eval,
+            desc="  Optimising",
+            disable=show_silent,
+        )
 
         def param_bindings(params: np.ndarray) -> dict:
             return {f"gamma_{i}": float(params[i]) for i in range(p)} | {
@@ -155,27 +160,36 @@ class QAOA(BaseAlgorithm):
             }
 
         def evaluate(theta) -> EvalResult:
-            energy = self.runner.expectation_value_compiled(compiled, param_bindings(theta), hamiltonian)
+            energy = self.runner.expectation_value_compiled(
+                compiled_circuit, param_bindings(theta), hamiltonian
+            )
             return EvalResult(cost=float(energy))
-
-        pbar = tqdm(total=maxiter, desc="  Optimising", disable=show_silent)
 
         def log_callback(theta, result):
             energy_history.append(result.cost)
             pbar.set_postfix(energy=f"{result.cost:.4f}")
             if show_verbose:
-                tqdm.write(f"  [Call {len(energy_history):4d}]  energy={result.cost:.6f}")
+                tqdm.write(
+                    f"  [Call {len(energy_history):4d}]  energy={result.cost:.6f}"
+                )
             pbar.update(1)
 
-        optimal_params = optimizer.optimize(evaluate, initial_params, maxiter, callback=log_callback)
+        optimal_params = optimizer.optimize(
+            evaluate, initial_params, max_eval, callback=log_callback
+        )
         pbar.close()
 
-
         # Final sampling with measurements
-        final = evaluate(optimal_params)
-        best_bitstring = min(final.counts, key=lambda b: self.problem.cost(self.problem.decode(b)))
-        best_cost = self.problem.cost(self.problem.decode(best_bitstring))
+        final_circuit = self._build_circuit(state_prep, p, with_measurements=True)
+        final_compiled = self.runner.compile(final_circuit)
+        counts = self.runner.execute_compiled(
+            final_compiled, param_bindings(optimal_params), shots=num_shots
+        )
 
+        best_bitstring = min(
+            counts, key=lambda b: self.problem.cost(self.problem.decode(b))
+        )
+        best_cost = self.problem.cost(self.problem.decode(best_bitstring))
 
         if not show_silent:
             print(f"\n{'─' * 50}")
@@ -186,7 +200,7 @@ class QAOA(BaseAlgorithm):
         return OptimizationResult(
             best_bitstring=best_bitstring,
             best_cost=best_cost,
-            counts=final.counts,
+            counts=counts,
             energy_history=energy_history,
             optimal_params=optimal_params,
         )

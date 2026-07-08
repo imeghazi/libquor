@@ -11,7 +11,9 @@ class BayesianOptimizer(BaseOptimizer):
     Requires the 'bayesian' extra: pip install quantum_or_lib[bayesian]
     """
 
-    def __init__(self, bounds: tuple = (-np.pi, np.pi), init_points: int = 5, **bo_kwargs):
+    def __init__(
+        self, bounds: tuple = (0, 2 * np.pi), init_points: int = 5, **bo_kwargs
+    ):
         """
         Args:
             bounds:      (low, high) search bounds applied to every
@@ -36,7 +38,11 @@ class BayesianOptimizer(BaseOptimizer):
         self.init_points = init_points
         self.bo_kwargs = bo_kwargs
 
-    def optimize(self, evaluator, theta0, num_iterations, callback=None):
+    @property
+    def num_eval_overhead(self) -> int:
+        return self.init_points + 1  # +1 for the probed theta0 point
+
+    def optimize(self, evaluator, theta0, max_eval, callback=None):
         """
         Minimizes EvalResult.cost using Gaussian process optimization.
         Internally negates the objective since bayes_opt maximizes.
@@ -45,7 +51,8 @@ class BayesianOptimizer(BaseOptimizer):
             evaluator:      callable(theta) -> EvalResult.
             theta0:         initial parameter array (length determines the
                              number of named dimensions).
-            num_iterations: number of optimization iterations (n_iter).
+            max_eval:       hard budget on the total number of calls to
+                             `evaluator`.
             callback:       optional callable(theta, result) invoked on
                              every objective evaluation.
 
@@ -53,22 +60,32 @@ class BayesianOptimizer(BaseOptimizer):
             Optimized parameter array.
         """
         n = len(theta0)
+
         names = [f"p{i}" for i in range(n)]
         pbounds = {name: self.bounds for name in names}
+
+        reserved = self.init_points + 1  # probe point + random warm-up
+        if max_eval < reserved:
+            raise ValueError(
+                f"max_eval={max_eval} is too small for init_points="
+                f"{self.init_points} (needs at least {reserved} evaluations)."
+            )
+        n_iter = max_eval - reserved
 
         def objective(**kwargs):
             theta = np.array([kwargs[name] for name in names])
             result = evaluator(theta)
             if callback:
                 callback(theta, result)
-            return -result.cost  # bayes_opt maximizes
+            return -result.cost
 
         optimizer = self._BayesianOptimization(
             f=objective, pbounds=pbounds, verbose=0, **self.bo_kwargs
         )
-        optimizer.probe(params={name: float(v) for name, v in zip(names, theta0)}, lazy=True)
-        optimizer.maximize(init_points=self.init_points, n_iter=num_iterations)
-
+        optimizer.probe(
+            params={name: float(v) for name, v in zip(names, theta0)}, lazy=True
+        )
+        optimizer.maximize(init_points=self.init_points, n_iter=n_iter)
         best = optimizer.max["params"]
         return np.array([best[name] for name in names])
 
