@@ -82,3 +82,23 @@ class OptimizationResult:
             if not file_exists:
                 writer.writeheader()
             writer.writerow(row_data)
+
+
+@dataclass
+class EvalResult:
+    """
+    Result of a single objective evaluation, passed to optimizers and
+    gradient estimators.
+
+    Fields:
+        cost:   primary scalar objective value (e.g. average cost,
+                Hamiltonian expectation value). Used by all gradient-free
+                and standard gradient-based optimizers.
+        counts: raw measurement counts for this evaluation, if applicable.
+        extra:  algorithm-specific auxiliary values not part of the common
+                contract (e.g. FVQE's filtered value "filtered_F"). Consumed
+                only by optimizers that know about them.
+    """
+    cost: float
+    counts: dict = None
+    extra: dict = field(default_factory=dict)
