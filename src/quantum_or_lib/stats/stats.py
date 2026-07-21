@@ -106,6 +106,8 @@ class BenchmarkStats:
         threshold: float = 0.95,
         cost_fn=None,
         random_cost: Optional[float] = None,
+        stabilize_patience: int = 5,
+        stabilize_rel_tol: float = 1e-4,
     ) -> "BenchmarkStats":
         """
         Computes all available derived metrics in one call.
@@ -125,6 +127,9 @@ class BenchmarkStats:
         self.compute_reached_optimal()
         self.compute_time_to_threshold(threshold=threshold)
         self.compute_threshold_reached(threshold=threshold)
+        self.compute_time_to_stabilize(
+            patience=stabilize_patience, rel_tol=stabilize_rel_tol
+        )
         if random_cost is not None:
             self.compute_random_adj_ratio(random_cost=random_cost)
         if cost_fn is not None:
@@ -289,6 +294,84 @@ class BenchmarkStats:
         )
         return self
 
+    def compute_time_to_stabilize(
+        self,
+        patience: int = 5,
+        rel_tol: float = 1e-5,
+    ) -> "BenchmarkStats":
+        """
+        Computes when the search plateaus: the last iteration at which
+        best_cost_history improved by more than rel_tol (relative), followed
+        by at least `patience` iterations with no further meaningful improvement.
+
+        Adds three columns:
+            - n_iters_to_stabilize: iteration index (1-based) of the last
+            meaningful improvement.
+            - time_to_stabilize: same, scaled to time_to_solution (like
+            time_to_threshold).
+            - stabilized: True if at least `patience` flat iterations were
+            observed after the last improvement (i.e. the plateau is
+            actually confirmed, not just "run ended early").
+
+        Requires best_cost_history column.
+
+        Args:
+            patience: number of consecutive non-improving iterations required
+                    to consider the search plateaued.
+            rel_tol:  relative improvement threshold below which a step is
+                    considered "no improvement" (e.g. 1e-4 = 0.001%).
+
+        Returns:
+            Self, for chaining.
+        """
+        if "best_cost_history" not in self._computed.columns:
+            return self
+
+        def _find_stabilize_info(row) -> dict:
+            history = row["best_cost_history"]
+            total_time = row["time_to_solution"]
+            if history is None or len(history) < 2:
+                return {
+                    "n_iters_to_stabilize": None,
+                    "time_to_stabilize": None,
+                    "stabilized": None,
+                }
+
+            n = len(history)
+            last_improvement_idx = 0
+            for i in range(1, n):
+                prev, curr = history[i - 1], history[i]
+                denom = abs(prev) if abs(prev) > 1e-12 else 1.0
+                rel_improvement = (prev - curr) / denom
+                if rel_improvement > rel_tol:
+                    last_improvement_idx = i
+
+            trailing_flat_iters = (n - 1) - last_improvement_idx
+            stabilized = trailing_flat_iters >= patience
+            n_iters = last_improvement_idx + 1
+            time_val = total_time * n_iters / n if total_time is not None else None
+            return {
+                "n_iters_to_stabilize": float(n_iters),
+                "time_to_stabilize": time_val,
+                "stabilized": stabilized,
+            }
+
+        self._computed = self._computed.with_columns(
+            pl.struct(["best_cost_history", "time_to_solution"])
+            .map_elements(
+                _find_stabilize_info,
+                return_dtype=pl.Struct(
+                    {
+                        "n_iters_to_stabilize": pl.Float64,
+                        "time_to_stabilize": pl.Float64,
+                        "stabilized": pl.Boolean,
+                    }
+                ),
+            )
+            .alias("_stabilize_info")
+        ).unnest("_stabilize_info")
+        return self
+
     # ------------------------------------------------------------------
     # Aggregation
     # ------------------------------------------------------------------
@@ -335,6 +418,7 @@ class BenchmarkStats:
             "approx_ratio": ("mean_approx_ratio", "std_approx_ratio"),
             "random_adj_ratio": ("mean_random_adj_ratio", "std_random_adj_ratio"),
             "time_to_threshold": ("mean_time_to_threshold", "std_time_to_threshold"),
+            "time_to_stabilize": ("mean_time_to_stabilize", "std_time_to_stabilize"),
             "proportion_optimal": ("mean_proportion_optimal", "std_proportion_optimal"),
             "n_circuit_executions": (
                 "mean_circuit_executions",
@@ -352,6 +436,7 @@ class BenchmarkStats:
         for col, (sum_name, rate_name) in {
             "reached_optimal": ("n_runs_reached_optimal", "success_rate"),
             "threshold_reached": ("n_runs_reached_threshold", "threshold_rate"),
+            "stabilized": ("n_runs_stabilized", "stabilize_rate"),
         }.items():
             if col in self._computed.columns:
                 aggs += [
