@@ -70,8 +70,8 @@ class AerRunner(BaseRunner):
         """
         from qiskit_aer import AerSimulator
 
-        max_threads = self.args["max_parallel_threads"]
-        max_mem = self.args["max_memory_mb"]
+        max_threads = self.args.get("max_parallel_threads", 0)
+        max_mem = self.args.get("max_memory_mb", 0)
 
         print("Backend: AerRunner")
         print("==================================")
