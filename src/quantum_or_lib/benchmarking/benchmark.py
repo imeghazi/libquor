@@ -533,7 +533,7 @@ class Benchmark:
             sub = df.filter(pl.col("algorithm") == algo)
             best_cost = sub["best_cost"].min()
             mean_cost = sub["best_cost"].mean()
-            std_cost = sub["best_cost"].std()
+            std_cost = sub["best_cost"].std() if len(sub["best_cost"]) > 1 else 0
             mean_time = sub["time_to_solution"].mean()
 
             row = (

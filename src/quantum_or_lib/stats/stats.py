@@ -85,7 +85,14 @@ class BenchmarkStats:
         Returns:
             BenchmarkStats instance.
         """
-        df = pl.read_csv(path)
+        df = pl.read_csv(
+            path,
+            schema_overrides={
+                "best_bitstring": pl.String,
+                "instance_id": pl.String,
+                "config_id": pl.String,
+            },
+        )
         # Parse JSON string list columns back to list columns
         for col in ["energy_history", "best_cost_history", "optimal_params"]:
             if col in df.columns:
