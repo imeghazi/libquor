@@ -151,6 +151,15 @@ class FVQE(BaseAlgorithm):
         symbolic_circuit = self._build_circuit(state_prep, parameters, n, p, ansatz)
         compiled_circuit = self.runner.compile(symbolic_circuit)
 
+        if show_debug:
+            if self.runner.__class__.__name__ == "AerRunner":
+                print(compiled_circuit.native)
+            else:
+                raise TypeError(
+                    f"print not supported with {self.runner.__class__.__name__}"
+                    "\nTry with AerRunner."
+                )
+
         pbar = tqdm(
             total=max_eval,
             desc="  Optimising",

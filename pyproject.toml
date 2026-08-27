@@ -34,10 +34,13 @@ matcha = [
     "qtealeaves", 
     "qiskit", 
 ]
+all-runners = ["quantum-or-lib[qiskit,myqlm,pennylane,ibm,matcha]"]
+
 scipy = ["scipy>=1.10"]
 bayesian = ["bayesian-optimization>=1.4"]
 all-optimizers = ["quantum_or_lib[scipy,bayesian]"]
-all = ["quantum-or-lib[ilp,qiskit,myqlm,pennylane,ibm,matcha,all-optimizers]"]
+
+all = ["quantum-or-lib[ilp,all-runners,all-optimizers]"]
 
 
 
