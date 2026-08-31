@@ -36,5 +36,5 @@ class ParameterShift(BaseGradientEstimator):
             t_plus, t_minus = theta.copy(), theta.copy()
             t_plus[i] += math.pi / 2
             t_minus[i] -= math.pi / 2
-            grad[i] = (_value(evaluator(t_plus), key) - _value(evaluator(t_minus), key)) / 2
+            grad[i] = _value(evaluator(t_plus), key) - _value(evaluator(t_minus), key)
         return grad
