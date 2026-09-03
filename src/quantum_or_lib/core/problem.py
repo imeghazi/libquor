@@ -54,6 +54,12 @@ class QuantumOptimizationProblem(ABC):
 
     @property
     @abstractmethod
+    def num_decision_variables(self) -> int:
+        """Value representing the size of the instance - (e.g number of cities for TPS,...)"""
+        pass
+
+    @property
+    @abstractmethod
     def num_qubits(self) -> int:
         """
         Total number of qubits required to encode this problem.

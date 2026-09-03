@@ -21,6 +21,7 @@ class OptimizationResult:
         best_bitstring:  most frequently measured / lowest cost bitstring.
         best_cost:       cost associated with best_bitstring.
         counts:          full measurement counts dict {bitstring: occurrences}.
+        counts_history:  list of counts dict {bitstring: occurences} of each iterations.
 
     Fields present for variational algorithms (QAOA, VQE, FVQE):
         energy_history:  list of expectation values recorded each iteration.
@@ -35,6 +36,7 @@ class OptimizationResult:
     best_cost: float
     counts: dict
     energy_history: list = field(default_factory=list)
+    counts_history: list = field(default_factory=list)
     optimal_params: np.ndarray = None
 
     def __repr__(self):
@@ -49,6 +51,7 @@ class OptimizationResult:
             f"  best_bitstring = '{self.best_bitstring}'\n"
             f"  best_cost      = {self.best_cost}\n"
             f"  counts         = {{{len(self.counts)} entries}}\n"
+            f"  counts_history = [{n_iter} iterations]\n"
             f"  energy_history = [{n_iter} iterations]\n"
             f"  {params}\n"
             f")"
@@ -69,6 +72,7 @@ class OptimizationResult:
         row_data["best_bitstring"] = self.best_bitstring
         row_data["best_cost"] = float(self.best_cost)
         row_data["counts"] = json.dumps(self.counts)
+        row_data["counts_history"] = json.dumps(self.counts_history)
         row_data["energy_history"] = json.dumps(self.energy_history)
 
         if self.optimal_params is not None:
@@ -99,6 +103,7 @@ class EvalResult:
                 contract (e.g. FVQE's filtered value "filtered_F"). Consumed
                 only by optimizers that know about them.
     """
+
     cost: float
     counts: dict = None
     extra: dict = field(default_factory=dict)

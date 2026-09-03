@@ -18,12 +18,15 @@ import polars as pl
 
 SCHEMA = {
     # Identity
-    "run_id": pl.UInt32,
+    "run_id": pl.Utf8,
     "config_id": pl.Utf8,
     "algorithm": pl.Utf8,
     "runner": pl.Utf8,
     "problem_name": pl.Utf8,
-    "problem_size": pl.UInt32,  # num_decision_qubits
+    "problem_size": pl.UInt32,  # num variables
+    "num_qubits": pl.UInt32,
+    "num_shots": pl.UInt32,
+    "n_max_eval": pl.UInt32,  # Number of iterations for opt algorithm
     "instance_id": pl.Utf8,  # filename or generated seed
     "run_index": pl.UInt32,  # 0..n_runs_per_instance-1
     "timestamp": pl.Utf8,  # ISO string
@@ -36,27 +39,32 @@ SCHEMA = {
     "optimal_cost": pl.Float64,  # from ILP, null if not run
     "energy_history": pl.List(pl.Float64),
     "best_cost_history": pl.List(pl.Float64),
+    "counts_history": pl.Utf8,
     "optimal_params": pl.List(pl.Float64),
     "counts": pl.Utf8,  # JSON string of counts dict
 }
 
 
 def build_record(
-    run_id: int,
+    run_id: str,
     config_id: str,
     algorithm: str,
     runner: str,
     problem_name: str,
     problem_size: int,
+    num_qubits: int,
+    num_shots: int,
     instance_id: str,
     run_index: int,
     best_cost: float,
     best_bitstring: str,
     time_to_solution: float,
+    n_max_eval: Optional[int] = None,
     n_circuit_executions: Optional[int] = None,
     optimal_cost: Optional[float] = None,
     energy_history: Optional[list] = None,
     best_cost_history: Optional[list] = None,
+    counts_history: Optional[dict] = None,
     optimal_params: Optional[list] = None,
     counts: Optional[dict] = None,
 ) -> dict:
@@ -75,6 +83,9 @@ def build_record(
         "problem_name": problem_name,
         "problem_size": problem_size,
         "instance_id": instance_id,
+        "num_qubits": num_qubits,
+        "num_shots": num_shots,
+        "n_max_eval": n_max_eval,
         "run_index": run_index,
         "timestamp": datetime.now().isoformat(),
         "best_cost": float(best_cost),
@@ -90,6 +101,7 @@ def build_record(
         "best_cost_history": [float(x) for x in best_cost_history]
         if best_cost_history
         else None,
+        "counts_history": json.dumps(counts_history) if counts_history else None,
         "optimal_params": [float(x) for x in optimal_params]
         if optimal_params is not None
         else None,

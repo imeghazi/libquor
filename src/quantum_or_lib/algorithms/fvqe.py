@@ -135,6 +135,7 @@ class FVQE(BaseAlgorithm):
         n = self.problem.num_qubits
         num_params = len(theta)
         energy_history = []
+        counts_history = []
 
         if not show_silent:
             print(f"\n[FVQE — {self.problem.name}]")
@@ -193,8 +194,8 @@ class FVQE(BaseAlgorithm):
                 tqdm.write(f"    F={result.extra['filtered_F']:.6f}")
             pbar.update(1)
 
-        optimal_params = optimizer.optimize(
-            evaluate, theta, max_eval, callback=log_callback
+        optimal_params, counts_history = optimizer.optimize(
+            evaluate, theta, max_eval, counts_history, callback=log_callback
         )
         pbar.close()
 
@@ -214,6 +215,7 @@ class FVQE(BaseAlgorithm):
             best_bitstring=best_bitstring,
             best_cost=best_cost,
             counts=final.counts,
+            counts_history=counts_history,
             energy_history=energy_history,
             optimal_params=optimal_params,
         )
