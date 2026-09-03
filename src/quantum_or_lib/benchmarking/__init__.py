@@ -9,5 +9,6 @@ Usage:
 
 from quantum_or_lib.benchmarking.benchmark import Benchmark
 from quantum_or_lib.benchmarking.config import AlgorithmConfig, MetricsConfig
+from quantum_or_lib.benchmarking.sweep import sweep
 
-__all__ = ["Benchmark", "AlgorithmConfig", "MetricsConfig"]
+__all__ = ["AlgorithmConfig", "Benchmark", "MetricsConfig", "sweep"]

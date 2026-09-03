@@ -1,14 +1,16 @@
 """
 quantum_or_lib/benchmarking/benchmark.py
 
-Benchmark class — orchestrates multiple algorithm runs across problem instances,
+Benchmark class - orchestrates multiple algorithm runs across problem instances,
 collects raw metrics, and writes results to Parquet (live) and CSV (at end).
 
 Design principles:
     - Raw data only. No derived metrics. Stats module handles those.
-    - Live Parquet writes: each run appended immediately so no data is lost on crash.
+    - Live JSONL backup: each run appended immediately so no data is lost on crash.
     - Optional ILP ground truth run once per instance.
     - Supports single instance, instance list, or factory-generated instances.
+    - Supports sharding: a single Benchmark can be split across independent
+      processes (e.g. SLURM array tasks) via shard_id / n_shards in run().
 
 Usage:
 
@@ -34,23 +36,46 @@ Usage:
         output_dir="./experiments/",
     )
     results_df = benchmark.run()
+
+    # Sharded, e.g. from a SLURM array task:
+    results_df = benchmark.run(shard_id=SLURM_ARRAY_TASK_ID, n_shards=SLURM_ARRAY_TASK_COUNT)
 """
 
+import json
 import os
 import time
-import json
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional, Callable
+from typing import Optional
 
 import polars as pl
 from tqdm import tqdm
 
-from quantum_or_lib.benchmarking.config import MetricsConfig, AlgorithmConfig
 from quantum_or_lib.benchmarking._record import (
     build_record,
     records_to_dataframe,
 )
+from quantum_or_lib.benchmarking.config import AlgorithmConfig, MetricsConfig
 from quantum_or_lib.core.output import OutputLevel
+
+
+@dataclass(frozen=True)
+class WorkItem:
+    """
+    A single (instance, algorithm, run index) unit of work.
+
+    Args:
+        instance:      problem instance.
+        instance_id:   string identifier for the instance.
+        algo_config:   algorithm configuration to run.
+        run_index:     index of this run within the instance/algorithm pair.
+    """
+
+    instance: object
+    instance_id: str
+    algo_config: AlgorithmConfig
+    run_index: int
 
 
 class Benchmark:
@@ -129,8 +154,8 @@ class Benchmark:
         self.metrics = metrics or MetricsConfig()
         self.output_dir = output_dir
         self.output_level = output_level
+        self.experiment_name = experiment_name
 
-        # Resolve instance list
         if problem is not None:
             self._instances = [problem]
         elif problems is not None:
@@ -141,119 +166,162 @@ class Benchmark:
                 problem_factory(**params[0])
             except NotImplementedError:
                 raise TypeError(
-                    f"{problem.__class__.__name__} does not support generate_instance()."
+                    f"{problem_factory} does not support generate_instance()."
                 )
             self._instances = [problem_factory(**p) for p in params]
 
-        # Output file paths
         os.makedirs(output_dir, exist_ok=True)
-        ts = datetime.now().strftime("%Y-%m-%d_%Hh%M")
-        prefix = f"{experiment_name}_" if experiment_name else ""
-        self._parquet_path = os.path.join(output_dir, f"{prefix}runs_{ts}.parquet")
-        self._csv_path = os.path.join(output_dir, f"{prefix}runs_{ts}.csv")
-        self._jsonl_path = os.path.join(output_dir, f"{prefix}runs_{ts}.jsonl")
 
         self._run_id = 0
         self._all_records: list[dict] = []
+        self._shard_id = 0
+        self._n_shards = 1
+        self._parquet_path = ""
+        self._csv_path = ""
+        self._jsonl_path = ""
 
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
 
-    def run(self) -> pl.DataFrame:
+    def run(self, shard_id: int = 0, n_shards: int = 1) -> pl.DataFrame:
         """
-        Runs all algorithms on all instances and writes results to disk.
+        Runs this benchmark's share of work and writes results to disk.
+
+        With default arguments, a single process runs the entire benchmark
+        (all instances x algorithms x n_runs_per_instance), matching the
+        unsharded behavior. With shard_id/n_shards set, only the work items
+        assigned to this shard are run, and output files are namespaced per
+        shard so that multiple processes can run concurrently without
+        colliding on the same files (e.g. one process per SLURM array task).
+
+        Args:
+            shard_id: index of this shard, in [0, n_shards).
+            n_shards: total number of shards the work is split across.
 
         Returns:
-            Polars DataFrame containing all run records.
+            Polars DataFrame containing the run records produced by this shard.
+
+        Raises:
+            ValueError: if shard_id is not in [0, n_shards).
         """
-        n_total = len(self._instances) * len(self.algorithms) * self.n_runs_per_instance
-        show_verbose = self.output_level != OutputLevel.COMPACT
-        show_debug = self.output_level == OutputLevel.DEBUG
+        if not (0 <= shard_id < n_shards):
+            raise ValueError(f"shard_id must be in [0, {n_shards}), got {shard_id}.")
 
-        print(f"\n{'=' * 60}")
-        print("  Benchmark")
-        print(f"  Instances  : {len(self._instances)}")
-        print(f"  Algorithms : {[a.name for a in self.algorithms]}")
-        print(f"  Runs/inst  : {self.n_runs_per_instance}")
-        print(f"  Total runs : {n_total}")
-        print(f"  Output     : {self._parquet_path}")
-        print(f"{'=' * 60}\n")
+        self._shard_id = shard_id
+        self._n_shards = n_shards
+        self._parquet_path, self._csv_path, self._jsonl_path = self._build_output_paths(
+            shard_id, n_shards
+        )
 
-        for i, instance in enumerate(self._instances):
-            instance_id = self._get_instance_id(instance)
-            optimal_cost = None
-            print(f"\n[{i + 1}/{len(self._instances)}] Instance: {instance_id}")
+        work_items = self._build_work_items()[shard_id::n_shards]
+        optimal_costs = self._resolve_optimal_costs(work_items)
 
-            # ILP ground truth — run once per instance
-            if self.include_ilp and self.metrics.optimal_cost:
-                optimal_cost = self._run_ilp(instance, show_verbose)
-            elif self.metrics.optimal_cost:
-                optimal_cost = instance.cost(instance.solve_exactly())
+        self._print_run_header(work_items, n_shards, shard_id)
 
-            # Run each algorithm
-            for algo_config in self.algorithms:
-                if show_verbose:
-                    tqdm.write(f"\n  Algorithm: {algo_config.name}")
+        run_bar = tqdm(
+            work_items,
+            desc="  Benchmark",
+            unit="run",
+            bar_format="{l_bar}{bar}| {n}/{total} runs [{elapsed}<{remaining}]",
+        )
+        for item in run_bar:
+            record = self._run_once(
+                item=item,
+                optimal_cost=optimal_costs.get(item.instance_id),
+                show_debug=self.output_level == OutputLevel.DEBUG,
+            )
 
-                run_bar = tqdm(
-                    range(self.n_runs_per_instance),
-                    desc=f"    {algo_config.name}",
-                    unit="run",
-                    leave=False,
-                    bar_format="{l_bar}{bar}| {n}/{total} runs [{elapsed}<{remaining}]",
+            self._all_records.append(record)
+            self._write_live_backup(record)
+            run_bar.set_postfix(best=f"{record['best_cost']:.4f}")
+
+            if self.output_level != OutputLevel.COMPACT:
+                tqdm.write(
+                    f"    {item.algo_config.name} | instance={item.instance_id} | "
+                    f"run={item.run_index} | cost={record['best_cost']:.4f} | "
+                    f"time={record['time_to_solution']:.2f}s"
                 )
 
-                for run_index in run_bar:
-                    record = self._run_once(
-                        instance=instance,
-                        instance_id=instance_id,
-                        algo_config=algo_config,
-                        run_index=run_index,
-                        optimal_cost=optimal_cost,
-                        show_debug=show_debug,
-                    )
-                    self._all_records.append(record)
-                    self._write_live_backup(record)
-                    run_bar.set_postfix(best=f"{record['best_cost']:.4f}")
-
-                    if show_verbose:
-                        tqdm.write(
-                            f"    Run {run_index:3d} | "
-                            f"cost={record['best_cost']:.4f} | "
-                            f"time={record['time_to_solution']:.2f}s"
-                        )
-
-            self._print_instance_summary(instance_id, optimal_cost)
-
-        # Final CSV export
         df = records_to_dataframe(self._all_records)
         self._write_csv(df)
         df.write_parquet(self._parquet_path)
 
         if os.path.exists(self._jsonl_path):
             os.remove(self._jsonl_path)
-        print(f"\n{'=' * 60}")
-        print("  Benchmark complete.")
-        print(f"  Total runs : {len(self._all_records)}")
-        print(f"  Parquet    : {self._parquet_path}")
-        print(f"  CSV        : {self._csv_path}")
-        print(f"{'=' * 60}\n")
 
+        self._print_run_footer(df)
         self._print_summary(df)
 
         return df
 
     # ------------------------------------------------------------------
-    # Internal helpers
+    # Work item construction
+    # ------------------------------------------------------------------
+
+    def _build_work_items(self) -> list[WorkItem]:
+        """
+        Builds the full, unsharded list of work items for this benchmark.
+
+        Order is deterministic (instance, then algorithm, then run index) so
+        that slicing this list with [shard_id::n_shards] is reproducible
+        across processes.
+
+        Returns:
+            List of WorkItem covering every (instance, algorithm, run) triple.
+        """
+        items = []
+        for instance in self._instances:
+            instance_id = self._get_instance_id(instance)
+            for algo_config in self.algorithms:
+                for run_index in range(self.n_runs_per_instance):
+                    items.append(
+                        WorkItem(
+                            instance=instance,
+                            instance_id=instance_id,
+                            algo_config=algo_config,
+                            run_index=run_index,
+                        )
+                    )
+        return items
+
+    def _resolve_optimal_costs(
+        self, work_items: list[WorkItem]
+    ) -> dict[str, Optional[float]]:
+        """
+        Computes ILP/exact optimal cost once per distinct instance present
+        in this shard's work items.
+
+        Args:
+            work_items: work items assigned to this shard.
+
+        Returns:
+            Mapping of instance_id -> optimal cost (or None if not requested
+            or ILP failed).
+        """
+        if not self.metrics.optimal_cost:
+            return {}
+
+        seen_instances = {}
+        for item in work_items:
+            seen_instances.setdefault(item.instance_id, item.instance)
+
+        show_verbose = self.output_level != OutputLevel.COMPACT
+        optimal_costs = {}
+        for instance_id, instance in seen_instances.items():
+            if self.include_ilp:
+                optimal_costs[instance_id] = self._run_ilp(instance, show_verbose)
+            else:
+                optimal_costs[instance_id] = instance.cost(instance.solve_exactly())
+        return optimal_costs
+
+    # ------------------------------------------------------------------
+    # Run execution
     # ------------------------------------------------------------------
 
     def _run_once(
         self,
-        instance,
-        instance_id: str,
-        algo_config: AlgorithmConfig,
-        run_index: int,
+        item: WorkItem,
         optimal_cost: Optional[float],
         show_debug: bool,
     ) -> dict:
@@ -261,24 +329,20 @@ class Benchmark:
         Runs a single algorithm on a single instance and returns a run record.
 
         Args:
-            instance:     problem instance.
-            instance_id:  string identifier for the instance.
-            algo_config:  algorithm configuration.
-            run_index:    index of this run within the instance.
-            optimal_cost: ILP ground truth cost, or None.
+            item:         work item describing the instance/algorithm/run index.
+            optimal_cost: ILP ground truth cost for this instance, or None.
             show_debug:   whether to print debug info.
 
         Returns:
             Run record dict matching the Parquet schema.
         """
+        algo_config = item.algo_config
         runner = algo_config.runner or self.runner
 
-        # Instantiate algorithm
-
         problem = (
-            algo_config.problem_wrapper(instance)
+            algo_config.problem_wrapper(item.instance)
             if algo_config.problem_wrapper is not None
-            else instance
+            else item.instance
         )
         algorithm = algo_config.cls(
             problem=problem,
@@ -286,7 +350,6 @@ class Benchmark:
             **algo_config.init_kwargs,
         )
 
-        # Track circuit executions by wrapping runner.execute
         n_circuit_executions = 0
         original_execute = runner.execute
         original_execute_compiled = getattr(runner, "execute_compiled", None)
@@ -322,20 +385,24 @@ class Benchmark:
                 f"energy_iters={len(result.energy_history)}"
             )
 
-        # Build record
         self._run_id += 1
+        global_run_id = f"{self._shard_id}-{self._run_id}"
+
         return build_record(
-            run_id=self._run_id,
+            run_id=global_run_id,
             config_id=algo_config.config_id,
             algorithm=algo_config.name,
-            runner=algo_config.runner.__class__.__name__,
+            runner=runner.__class__.__name__,
             problem_name=problem.name,
-            problem_size=problem.num_decision_qubits,
-            instance_id=instance_id,
-            run_index=run_index,
+            problem_size=problem.num_decision_variables,
+            num_qubits=problem.num_qubits,
+            num_shots=algo_config.run_kwargs["num_shots"],
+            instance_id=item.instance_id,
+            run_index=item.run_index,
             best_cost=result.best_cost,
             best_bitstring=result.best_bitstring,
             time_to_solution=elapsed,
+            n_max_eval=algo_config.run_kwargs.get("max_eval", None),
             n_circuit_executions=n_circuit_executions
             if self.metrics.n_circuit_executions
             else None,
@@ -345,6 +412,9 @@ class Benchmark:
             else None,
             best_cost_history=self._extract_best_cost_history(result)
             if self.metrics.best_cost_history
+            else None,
+            counts_history=result.counts_history
+            if self.metrics.counts_history
             else None,
             optimal_params=list(result.optimal_params)
             if self.metrics.optimal_params and result.optimal_params is not None
@@ -373,10 +443,9 @@ class Benchmark:
                 if show_verbose
                 else OutputLevel.COMPACT,
             )
-            optimal = float(result["cost"])
-            return optimal
+            return float(result["cost"])
         except Exception as e:
-            tqdm.write(f"  Warning: ILP failed — {e}. Continuing without ground truth.")
+            tqdm.write(f"  Warning: ILP failed - {e}. Continuing without ground truth.")
             return None
 
     def _extract_best_cost_history(self, result) -> Optional[list]:
@@ -404,35 +473,65 @@ class Benchmark:
     def _get_instance_id(self, instance) -> str:
         """
         Returns a string identifier for a problem instance.
-        Uses filename if available, otherwise size and seed for randomly generated.
 
         Args:
             instance: problem instance.
 
         Returns:
-            Short string identifier.
+            Filename-derived identifier if available, otherwise the
+            instance's generated source id.
         """
         if hasattr(instance, "_source_file"):
             return instance._source_file
-        else:
-            return instance._source_id
+        return instance._source_id
+
+    # ------------------------------------------------------------------
+    # Output paths and persistence
+    # ------------------------------------------------------------------
+
+    def _build_output_paths(self, shard_id: int, n_shards: int) -> tuple[str, str, str]:
+        """
+        Builds Parquet/CSV/JSONL output paths for this run.
+
+        A shard suffix is appended whenever n_shards > 1, so that concurrent
+        shards never write to the same files. The unsharded case keeps the
+        original naming.
+
+        Args:
+            shard_id: index of this shard.
+            n_shards: total number of shards.
+
+        Returns:
+            Tuple of (parquet_path, csv_path, jsonl_path).
+        """
+        ts = datetime.now().strftime("%Y-%m-%d_%Hh%M")
+        prefix = f"{ts}-{self.experiment_name}-" if self.experiment_name else ""
+        suffix = f"_shard{shard_id}of{n_shards}" if n_shards > 1 else ""
+        base = f"{prefix}runs_{suffix}"
+        return (
+            os.path.join(self.output_dir, f"{base}.parquet"),
+            os.path.join(self.output_dir, f"{base}.csv"),
+            os.path.join(self.output_dir, f"{base}.jsonl"),
+        )
 
     def _write_live_backup(self, record: dict):
-        """Écrit une ligne sur le disque dur instantanément, sans lire le reste."""
-        backup_path = self._parquet_path.replace(".parquet", ".jsonl")
+        """
+        Appends a single run record to the JSONL backup file.
 
-        with open(backup_path, "a", encoding="utf-8") as f:
+        Args:
+            record: run record to append.
+        """
+        with open(self._jsonl_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(record) + "\n")
 
     def _write_csv(self, df: pl.DataFrame):
         """
-        Exports the full DataFrame to CSV at the end of the benchmark.
-        List columns are serialized as JSON strings for readability.
+        Exports the full DataFrame to CSV. List columns are serialized as
+        joined strings for readability.
 
         Args:
             df: full run DataFrame.
         """
-
         csv_df = df.with_columns(
             [
                 pl.col("energy_history")
@@ -448,76 +547,56 @@ class Benchmark:
         )
         csv_df.write_csv(self._csv_path)
 
-    def _print_instance_summary(self, instance_id: str, optimal_cost: Optional[float]):
-        """Prints a quick per-algorithm summary for the just-completed instance."""
-        instance_records = [
-            r for r in self._all_records if r["instance_id"] == instance_id
-        ]
+    # ------------------------------------------------------------------
+    # Reporting
+    # ------------------------------------------------------------------
 
-        configs = sorted({(r["config_id"], r["algorithm"]) for r in instance_records})
-        has_optimal = optimal_cost is not None
+    def _print_run_header(
+        self, work_items: list[WorkItem], n_shards: int, shard_id: int
+    ):
+        """Prints the pre-run summary of what this shard will execute."""
+        print(f"\n{'=' * 60}")
+        print("  Benchmark")
+        print(f"  Shard        : {shard_id}/{n_shards}")
+        print(f"  Instances    : {len(self._instances)}")
+        print(f"  Algorithms   : {[a.name for a in self.algorithms]}")
+        print(f"  Runs/inst    : {self.n_runs_per_instance}")
+        print(f"  Shard runs   : {len(work_items)}")
+        print(f"  Output       : {self._parquet_path}")
+        print(f"{'=' * 60}\n")
 
-        col_w, num_w = 20, 10
-        headers = ["Algorithm", "Best cost", "Mean cost", "Std", "Mean time (s)"]
-        if has_optimal:
-            headers.append("Gap (%)")
-
-        print(f"\n  ── Instance: {instance_id} ──")
-        print(
-            f"  {'Algorithm':<{col_w}}"
-            + "".join(f"  {h:>{num_w}}" for h in headers[1:])
-        )
-        print(f"  {'─' * (col_w + len(headers[1:]) * (num_w + 2))}")
-
-        for config_id, algo in configs:
-            runs = [
-                r["best_cost"] for r in instance_records if r["config_id"] == config_id
-            ]
-            times = [
-                r["time_to_solution"]
-                for r in instance_records
-                if r["config_id"] == config_id
-            ]
-
-            best = min(runs)
-            mean = sum(runs) / len(runs)
-            std = (sum((x - mean) ** 2 for x in runs) / len(runs)) ** 0.5
-            mean_t = sum(times) / len(times)
-
-            row = (
-                f"  {algo:<{col_w}}"
-                f"  {best:>{num_w}.4f}"
-                f"  {mean:>{num_w}.4f}"
-                f"  {std:>{num_w}.4f}"
-                f"  {mean_t:>{num_w}.2f}"
-            )
-            if has_optimal and optimal_cost != 0:
-                gap = (mean - optimal_cost) / abs(optimal_cost) * 100
-                row += f"  {gap:>{num_w}.2f}"
-
-            tqdm.write(row)
-
-        tqdm.write("")
+    def _print_run_footer(self, df: pl.DataFrame):
+        """Prints the post-run summary of output files and record count."""
+        print(f"\n{'=' * 60}")
+        print("  Benchmark complete.")
+        print(f"  Total runs : {len(self._all_records)}")
+        print(f"  Parquet    : {self._parquet_path}")
+        print(f"  CSV        : {self._csv_path}")
+        print(f"{'=' * 60}\n")
 
     def _print_summary(self, df: pl.DataFrame):
         """
-        Prints a per-algorithm performance summary table.
+        Prints a per-algorithm performance summary table for this shard's results.
+
+        Args:
+            df: this shard's run DataFrame.
         """
         configs = (
             df.select(["config_id", "algorithm"]).unique().sort("algorithm").to_dicts()
         )
+        if not configs:
+            return
+
         has_optimal = (
             "optimal_cost" in df.columns and df["optimal_cost"].drop_nulls().len() > 0
         )
 
-        col_w = 22
-        num_w = 11
-
+        col_w, num_w = 22, 11
         headers = ["Algorithm", "Best cost", "Mean cost", "Std", "Mean time (s)"]
         if has_optimal:
             headers.append("Gap (%)")
 
-        divider = "─" * (col_w + len(headers[1:]) * (num_w + 2))
+        divider = "-" * (col_w + len(headers[1:]) * (num_w + 2))
 
         print(f"\n{'=' * len(divider)}")
         print("  Results summary")
@@ -530,7 +609,6 @@ class Benchmark:
         for cfg in configs:
             sub = df.filter(pl.col("config_id") == cfg["config_id"])
             algo = cfg["algorithm"]
-            sub = df.filter(pl.col("algorithm") == algo)
             best_cost = sub["best_cost"].min()
             mean_cost = sub["best_cost"].mean()
             std_cost = sub["best_cost"].std() if len(sub["best_cost"]) > 1 else 0
@@ -545,19 +623,21 @@ class Benchmark:
             )
 
             if has_optimal:
-                optimal = sub["optimal_cost"].drop_nulls()[0]
-                gap = (
-                    (mean_cost - optimal) / abs(optimal) * 100
-                    if optimal != 0
-                    else float("nan")
-                )
-                row += f"  {gap:>{num_w}.2f}"
+                optimal = sub["optimal_cost"].drop_nulls()
+                if len(optimal) > 0:
+                    optimal_value = optimal[0]
+                    gap = (
+                        (mean_cost - optimal_value) / abs(optimal_value) * 100
+                        if optimal_value != 0
+                        else float("nan")
+                    )
+                    row += f"  {gap:>{num_w}.2f}"
+                else:
+                    row += f"  {'n/a':>{num_w}}"
 
             print(row)
 
         print(divider)
-        print(f"  Runs per algo : {df.height // len(configs)}")
-        print(f"  Instances     : {df['instance_id'].n_unique()}")
-        if has_optimal:
-            print(f"  Optimal cost  : {df['optimal_cost'].drop_nulls()[0]:.4f}")
+        print(f"  Runs      : {df.height}")
+        print(f"  Instances : {df['instance_id'].n_unique()}")
         print(f"{'=' * len(divider)}\n")

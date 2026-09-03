@@ -34,6 +34,7 @@ class MetricsConfig:
     n_circuit_executions: bool = True
     energy_history: bool = True
     best_cost_history: bool = True
+    counts_history: bool = False
     optimal_params: bool = False  # large, off by default
     counts: bool = False  # very large, off by default
     optimal_cost: bool = True  # needed for ratio metrics in stats

@@ -22,7 +22,9 @@ class FilteredNaturalGradient(BaseOptimizer):
         """
         self.gradient_estimator = gradient_estimator
 
-    def optimize(self, evaluator, theta0, num_iterations, callback=None):
+    def optimize(
+        self, evaluator, theta0, num_iterations, counts_history, callback=None
+    ):
         """
         Runs the FVQE natural gradient update loop.
 
@@ -54,7 +56,9 @@ class FilteredNaturalGradient(BaseOptimizer):
                 / denom
             )
             theta = theta - lr * grad
-        return theta
+
+            counts_history.append(result.counts)
+        return theta, counts_history
 
     def config_repr(self) -> str:
         """Returns a string encoding the gradient estimator config."""
