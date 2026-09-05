@@ -512,8 +512,8 @@ class Benchmark:
         """
         tag = self.run_tag
         prefix = f"{tag}-{self.experiment_name}" if self.experiment_name else f"{tag}"
-        suffix = f"shard{shard_id}of{n_shards}" if n_shards > 1 else ""
-        base = f"{prefix}-runs-{suffix}"
+        suffix = f"-shard{shard_id}of{n_shards}" if n_shards > 1 else ""
+        base = f"{prefix}-runs{suffix}"
         return (
             os.path.join(self.output_dir, f"{base}.parquet"),
             os.path.join(self.output_dir, f"{base}.jsonl"),
