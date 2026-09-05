@@ -529,7 +529,7 @@ class Benchmark:
         with open(self._jsonl_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(record) + "\n")
 
-    def _write_csv(self, df: pl.DataFrame):
+    def _write_csv(self, df: pl.DataFrame, path: str):
         """
         Exports the full DataFrame to CSV. List columns are serialized as
         joined strings for readability.
@@ -550,7 +550,7 @@ class Benchmark:
                 .list.join(", "),
             ]
         )
-        csv_df.write_csv(self._csv_path)
+        csv_df.write_csv(path)
 
     # ------------------------------------------------------------------
     # Reporting
@@ -576,7 +576,6 @@ class Benchmark:
         print("  Benchmark complete.")
         print(f"  Total runs : {len(self._all_records)}")
         print(f"  Parquet    : {self._parquet_path}")
-        print(f"  CSV        : {self._csv_path}")
         print(f"{'=' * 60}\n")
 
     def _print_summary(self, df: pl.DataFrame):
