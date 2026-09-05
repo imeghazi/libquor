@@ -2,7 +2,7 @@
 quantum_or_lib/benchmarking/benchmark.py
 
 Benchmark class - orchestrates multiple algorithm runs across problem instances,
-collects raw metrics, and writes results to Parquet (live) and CSV (at end).
+collects raw metrics, and writes results to json (live) and Parquet (at end).
 
 Design principles:
     - Raw data only. No derived metrics. Stats module handles those.
@@ -41,6 +41,7 @@ Usage:
     results_df = benchmark.run(shard_id=SLURM_ARRAY_TASK_ID, n_shards=SLURM_ARRAY_TASK_COUNT)
 """
 
+import glob
 import json
 import os
 import time
@@ -105,6 +106,7 @@ class Benchmark:
         output_dir: str = "./experiments/",
         output_level: OutputLevel = OutputLevel.COMPACT,
         experiment_name: str = "",
+        run_tag: str = "",
     ):
         """
         Args:
@@ -122,9 +124,14 @@ class Benchmark:
             include_ilp:          if True, runs ILP once per instance for ground truth.
             ilp_solver:           BaseILPSolver instance. Defaults to PuLPSolver.
             metrics:              MetricsConfig controlling what is stored.
-            output_dir:           directory where Parquet and CSV files are written.
+            output_dir:           directory where Parquet files are written.
             output_level:         controls benchmark progress output.
             experiment_name:      optional name prefix for output files.
+            run_tag:              fixed identifier shared by all shards of the same experiment
+                                  (e.g. a timestamp generated once by the submitting script).
+                                  If empty, a timestamp is generated locally at run() time —
+                                  only safe for single-process (unsharded) runs, since concurrent
+                                  SLURM shards would each generate a different one.
 
         Raises:
             ValueError: if no instance source is provided.
@@ -155,6 +162,7 @@ class Benchmark:
         self.output_dir = output_dir
         self.output_level = output_level
         self.experiment_name = experiment_name
+        self.run_tag = run_tag
 
         if problem is not None:
             self._instances = [problem]
@@ -177,7 +185,6 @@ class Benchmark:
         self._shard_id = 0
         self._n_shards = 1
         self._parquet_path = ""
-        self._csv_path = ""
         self._jsonl_path = ""
 
     # ------------------------------------------------------------------
@@ -210,7 +217,7 @@ class Benchmark:
 
         self._shard_id = shard_id
         self._n_shards = n_shards
-        self._parquet_path, self._csv_path, self._jsonl_path = self._build_output_paths(
+        self._parquet_path, self._jsonl_path = self._build_output_paths(
             shard_id, n_shards
         )
 
@@ -244,7 +251,6 @@ class Benchmark:
                 )
 
         df = records_to_dataframe(self._all_records)
-        self._write_csv(df)
         df.write_parquet(self._parquet_path)
 
         if os.path.exists(self._jsonl_path):
@@ -491,7 +497,7 @@ class Benchmark:
 
     def _build_output_paths(self, shard_id: int, n_shards: int) -> tuple[str, str, str]:
         """
-        Builds Parquet/CSV/JSONL output paths for this run.
+        Builds Parquet/JSONL output paths for this run.
 
         A shard suffix is appended whenever n_shards > 1, so that concurrent
         shards never write to the same files. The unsharded case keeps the
@@ -502,15 +508,14 @@ class Benchmark:
             n_shards: total number of shards.
 
         Returns:
-            Tuple of (parquet_path, csv_path, jsonl_path).
+            Tuple of (parquet_path, jsonl_path).
         """
-        ts = datetime.now().strftime("%Y-%m-%d_%Hh%M")
-        prefix = f"{ts}-{self.experiment_name}-" if self.experiment_name else ""
-        suffix = f"_shard{shard_id}of{n_shards}" if n_shards > 1 else ""
-        base = f"{prefix}runs_{suffix}"
+        tag = self.run_tag
+        prefix = f"{tag}-{self.experiment_name}" if self.experiment_name else f"{tag}"
+        suffix = f"shard{shard_id}of{n_shards}" if n_shards > 1 else ""
+        base = f"{prefix}-runs-{suffix}"
         return (
             os.path.join(self.output_dir, f"{base}.parquet"),
-            os.path.join(self.output_dir, f"{base}.csv"),
             os.path.join(self.output_dir, f"{base}.jsonl"),
         )
 
