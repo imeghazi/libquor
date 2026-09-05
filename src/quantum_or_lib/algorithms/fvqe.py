@@ -77,6 +77,9 @@ class FVQE(BaseAlgorithm):
         state_prep: callable = None,
         optimizer=None,
         output_level: OutputLevel = OutputLevel.COMPACT,
+        tol: float | None = None,
+        patience: int = 10,
+        min_iterations: int = 0,
     ) -> OptimizationResult:
         """
         Runs FVQE optimisation.
@@ -98,6 +101,16 @@ class FVQE(BaseAlgorithm):
                             OutputLevel.COMPACT — progress bar only (default).
                             OutputLevel.VERBOSE — progress bar + per-iteration details.
                             OutputLevel.DEBUG   — verbose + F values, lr, raw counts.
+            tol:            plateau-detection threshold. If set, optimization
+                            may stop before `max_eval` once the average cost
+                            has varied by less than `tol` (max - min) over the
+                            last `patience` iterations. None (default) disables
+                            early stopping.
+            patience:       size of the sliding window, in iterations, used for
+                            plateau detection. Ignored if `tol` is None.
+            min_iterations: minimum number of iterations to run before early
+                            stopping is allowed to trigger. Ignored if `tol`
+                            is None.
 
         Returns:
             OptimizationResult with best_bitstring, best_cost, counts,
@@ -187,6 +200,7 @@ class FVQE(BaseAlgorithm):
 
         def log_callback(theta, result):
             energy_history.append(result.cost)
+            counts_history.append(result.counts)
             pbar.set_postfix(avg=f"{result.cost:.3f}")
             if show_verbose:
                 tqdm.write(f"  avg={result.cost:.4f}")
@@ -194,8 +208,14 @@ class FVQE(BaseAlgorithm):
                 tqdm.write(f"    F={result.extra['filtered_F']:.6f}")
             pbar.update(1)
 
-        optimal_params, counts_history = optimizer.optimize(
-            evaluate, theta, max_eval, counts_history, callback=log_callback
+        optimal_params = optimizer.optimize(
+            evaluate,
+            theta,
+            max_eval,
+            callback=log_callback,
+            tol=tol,
+            patience=patience,
+            min_iterations=min_iterations,
         )
         pbar.close()
 
