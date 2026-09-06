@@ -120,7 +120,7 @@ def merge_shards(
         FileNotFoundError: if no matching shard files are found.
     """
     pattern = os.path.join(
-        output_dir, f"{run_id}-*-{experiment_name}-shard*of*.parquet"
+        output_dir, f"{run_id}-*-{experiment_name}-runs-shard*of*.parquet"
     )
     shard_paths = sorted(glob.glob(pattern))
 
