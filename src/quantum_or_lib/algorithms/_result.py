@@ -4,12 +4,13 @@ quantum_or_lib/algorithms/_result.py
 Shared result container returned by all algorithm run() calls.
 """
 
-from dataclasses import dataclass, field
-import numpy as np
+import csv
 import json
 import os
-import csv
+from dataclasses import dataclass, field
 from datetime import datetime
+
+import numpy as np
 
 
 @dataclass
@@ -21,26 +22,33 @@ class OptimizationResult:
         best_bitstring:  most frequently measured / lowest cost bitstring.
         best_cost:       cost associated with best_bitstring.
         counts:          full measurement counts dict {bitstring: occurrences}.
-        counts_history:  list of counts dict {bitstring: occurences} of each iterations.
 
     Fields present for variational algorithms (QAOA, VQE, FVQE):
-        energy_history:  list of expectation values recorded each iteration.
+        histories:       dict of per-iteration lists, e.g.
+                         {"energy_history": [...], "counts_history": [...],
+                          "best_cost_history": [...],
+                          "n_circuit_executions_history": [...]}.
         optimal_params:  final optimised parameter array (theta).
 
     Fields present for Grover:
-        energy_history:  list of best costs found across minimum-finding iterations.
+        histories:       {"energy_history": [...]} — best costs found
+                         across minimum-finding iterations.
         optimal_params:  None (Grover has no continuous parameters).
+
+    extra: algorithm-specific auxiliary data not part of the common
+           contract (e.g. IterativeFVQE's per-round breakdown). Empty
+           dict for algorithms with nothing extra to report.
     """
 
     best_bitstring: str
     best_cost: float
     counts: dict
-    energy_history: list = field(default_factory=list)
-    counts_history: list = field(default_factory=list)
+    histories: dict = field(default_factory=dict)
     optimal_params: np.ndarray = None
+    extra: dict = field(default_factory=dict)
 
     def __repr__(self):
-        n_iter = len(self.energy_history)
+        n_iter = len(self.histories.get("energy_history", []))
         params = (
             f"optimal_params=array(shape={self.optimal_params.shape})"
             if self.optimal_params is not None
@@ -51,14 +59,12 @@ class OptimizationResult:
             f"  best_bitstring = '{self.best_bitstring}'\n"
             f"  best_cost      = {self.best_cost}\n"
             f"  counts         = {{{len(self.counts)} entries}}\n"
-            f"  counts_history = [{n_iter} iterations]\n"
-            f"  energy_history = [{n_iter} iterations]\n"
+            f"  histories      = {{{', '.join(self.histories.keys())}}} [{n_iter} iterations]\n"
             f"  {params}\n"
             f")"
         )
 
-    # Dans votre classe OptimizationResult (dans la lib)
-    def to_csv(self, filepath: str, metadata: dict = None):
+    def to_csv(self, filepath: str, metadata: dict | None = None):
         """
         Export results as CSV.
         """
@@ -72,8 +78,8 @@ class OptimizationResult:
         row_data["best_bitstring"] = self.best_bitstring
         row_data["best_cost"] = float(self.best_cost)
         row_data["counts"] = json.dumps(self.counts)
-        row_data["counts_history"] = json.dumps(self.counts_history)
-        row_data["energy_history"] = json.dumps(self.energy_history)
+        for key, values in self.histories.items():
+            row_data[key] = json.dumps(values)
 
         if self.optimal_params is not None:
             row_data["optimal_params"] = json.dumps(self.optimal_params.tolist())
@@ -95,15 +101,18 @@ class EvalResult:
     gradient estimators.
 
     Fields:
-        cost:   primary scalar objective value (e.g. average cost,
-                Hamiltonian expectation value). Used by all gradient-free
-                and standard gradient-based optimizers.
-        counts: raw measurement counts for this evaluation, if applicable.
-        extra:  algorithm-specific auxiliary values not part of the common
-                contract (e.g. FVQE's filtered value "filtered_F"). Consumed
-                only by optimizers that know about them.
+        cost:      primary scalar objective value (e.g. average cost,
+                   Hamiltonian expectation value). Used by all gradient-free
+                   and standard gradient-based optimizers.
+        best_cost: minimum cost among the bitstrings actually measured in
+                   this evaluation (raw, not a running minimum).
+        counts:    raw measurement counts for this evaluation, if applicable.
+        extra:     algorithm-specific auxiliary values not part of the common
+                   contract (e.g. FVQE's filtered value "filtered_F"). Consumed
+                   only by optimizers that know about them.
     """
 
     cost: float
-    counts: dict = None
+    best_cost: float | None = None
+    counts: dict | None = None
     extra: dict = field(default_factory=dict)

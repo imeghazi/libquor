@@ -6,9 +6,13 @@ Not part of the public API.
 """
 
 from abc import ABC, abstractmethod
-from quantum_or_lib.algorithms._result import OptimizationResult
-from quantum_or_lib.core.output import OutputLevel
+
+import numpy as np
+from tqdm import tqdm
+
+from quantum_or_lib.algorithms._result import EvalResult, OptimizationResult
 from quantum_or_lib.core.circuit import QCircuit
+from quantum_or_lib.core.output import OutputLevel
 
 
 class BaseAlgorithm(ABC):
@@ -30,12 +34,15 @@ class BaseAlgorithm(ABC):
         """
         self.problem = problem
         self.runner = runner
-        if hasattr(problem, "backend") and hasattr(runner, "expected_backend"):
-            if problem.backend != runner.expected_backend:
-                raise ValueError(
-                    f"Problem backend '{problem.backend}' does not match "
-                    f"runner backend '{runner.expected_backend}'."
-                )
+        if (
+            hasattr(problem, "backend")
+            and hasattr(runner, "expected_backend")
+            and problem.backend != runner.expected_backend
+        ):
+            raise ValueError(
+                f"Problem backend '{problem.backend}' does not match "
+                f"runner backend '{runner.expected_backend}'."
+            )
 
     @abstractmethod
     def run(
@@ -54,7 +61,6 @@ class BaseAlgorithm(ABC):
             OptimizationResult with best_bitstring, best_cost, counts,
             energy_history, and optimal_params populated.
         """
-        pass
 
     @abstractmethod
     def build_circuit(self, *args, **kwargs) -> QCircuit:
@@ -68,4 +74,111 @@ class BaseAlgorithm(ABC):
         Returns:
             QCircuit ready to draw, inspect, or pass to a runner manually.
         """
-        pass
+
+
+class VariationalAlgorithm(BaseAlgorithm):
+    """
+    Base class for algorithms driven by an evaluate(theta) -> EvalResult
+    function passed to an optimizer (FVQE, QAOA, VQE).
+
+    Subclasses implement `evaluate()` (algorithm-specific cost/objective
+    computation from measurement counts) and reuse `_optimize()`, which
+    runs the shared optimizer loop: circuit-execution counting, history
+    logging, and calling into the optimizer. This guarantees circuit
+    execution counts are always correct regardless of which optimizer or
+    gradient estimator is used, since every path to the runner goes
+    through the same wrapped `evaluate`.
+    """
+
+    @abstractmethod
+    def evaluate(self, theta: np.ndarray) -> EvalResult:
+        """
+        Executes the circuit for the given parameters and returns the
+        objective value plus any algorithm-specific extras.
+
+        Args:
+            theta: parameter array.
+
+        Returns:
+            EvalResult with cost, best_cost, counts, and extra populated
+            as relevant to the algorithm.
+        """
+
+    def _optimize(
+        self,
+        optimizer,
+        theta0: np.ndarray,
+        max_eval: int,
+        tol: float | None,
+        patience: int,
+        min_iterations: int,
+        pbar: tqdm,
+        show_verbose: bool,
+        show_debug: bool,
+        extra_log: callable | None = None,
+    ) -> tuple[np.ndarray, dict]:
+        """
+        Runs the shared optimizer loop, wrapping self.evaluate to count
+        circuit executions and record histories.
+
+        Args:
+            optimizer:      BaseOptimizer instance.
+            theta0:         initial parameter array.
+            max_eval:       max number of optimizer update steps.
+            tol/patience/min_iterations: plateau early-stopping controls,
+                            forwarded to the optimizer.
+            pbar:           progress bar to update per step.
+            show_verbose/show_debug: output verbosity flags.
+            extra_log:      optional callable(result) invoked inside the
+                            callback for algorithm-specific logging (e.g.
+                            printing filtered_F for FVQE).
+
+        Returns:
+            (optimal_params, histories) where histories is a dict with
+            keys "energy_history", "counts_history", "best_cost_history",
+            "n_circuit_executions_history".
+        """
+        energy_history = []
+        counts_history = []
+        best_cost_history = []
+        n_circuit_executions_history = []
+
+        exec_counter = {"n": 0}
+        last_count = {"n": 0}
+
+        def counted_evaluate(theta):
+            exec_counter["n"] += 1
+            return self.evaluate(theta)
+
+        def log_callback(theta, result):
+            current = exec_counter["n"]
+            n_circuit_executions_history.append(current - last_count["n"])
+            last_count["n"] = current
+
+            energy_history.append(result.cost)
+            counts_history.append(result.counts)
+            best_cost_history.append(result.best_cost)
+            pbar.set_postfix(avg=f"{result.cost:.3f}")
+            if show_verbose:
+                tqdm.write(f"  avg={result.cost:.4f}")
+            if show_debug and extra_log:
+                extra_log(result)
+            pbar.update(1)
+
+        optimal_params = optimizer.optimize(
+            counted_evaluate,
+            theta0,
+            max_eval,
+            callback=log_callback,
+            tol=tol,
+            patience=patience,
+            min_iterations=min_iterations,
+        )
+
+        histories = {
+            "energy_history": energy_history,
+            "counts_history": counts_history,
+            "best_cost_history": best_cost_history,
+            "n_circuit_executions_history": n_circuit_executions_history,
+        }
+        return optimal_params, histories

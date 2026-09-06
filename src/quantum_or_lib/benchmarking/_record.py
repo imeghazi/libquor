@@ -8,9 +8,8 @@ Not part of the public API.
 
 import json
 from datetime import datetime
-from typing import Optional
-import polars as pl
 
+import polars as pl
 
 # ---------------------------------------------------------------------------
 # Polars schema — defines column names and types for the Parquet file
@@ -37,11 +36,11 @@ SCHEMA = {
     # Optional — enabled by MetricsConfig
     "n_circuit_executions": pl.UInt32,
     "optimal_cost": pl.Float64,  # from ILP, null if not run
-    "energy_history": pl.List(pl.Float64),
-    "best_cost_history": pl.List(pl.Float64),
-    "counts_history": pl.Utf8,
+    "histories": pl.Utf8,  # JSON: {"energy_history": [...], "best_cost_history": [...],
+    #        "counts_history": [...], "n_circuit_executions_history": [...]}
     "optimal_params": pl.List(pl.Float64),
     "counts": pl.Utf8,  # JSON string of counts dict
+    "extra": pl.Utf8,  # JSON: algorithm-specific auxiliary data (e.g. IterativeFVQE rounds)
 }
 
 
@@ -59,14 +58,13 @@ def build_record(
     best_cost: float,
     best_bitstring: str,
     time_to_solution: float,
-    n_max_eval: Optional[int] = None,
-    n_circuit_executions: Optional[int] = None,
-    optimal_cost: Optional[float] = None,
-    energy_history: Optional[list] = None,
-    best_cost_history: Optional[list] = None,
-    counts_history: Optional[dict] = None,
-    optimal_params: Optional[list] = None,
-    counts: Optional[dict] = None,
+    n_max_eval: int | None = None,
+    n_circuit_executions: int | None = None,
+    optimal_cost: float | None = None,
+    histories: dict | None = None,
+    optimal_params: list | None = None,
+    counts: dict | None = None,
+    extra: dict | None = None,
 ) -> dict:
     """
     Builds a run record dict compatible with the Polars schema.
@@ -95,17 +93,12 @@ def build_record(
         if n_circuit_executions is not None
         else None,
         "optimal_cost": float(optimal_cost) if optimal_cost is not None else None,
-        "energy_history": [float(x) for x in energy_history]
-        if energy_history
-        else None,
-        "best_cost_history": [float(x) for x in best_cost_history]
-        if best_cost_history
-        else None,
-        "counts_history": json.dumps(counts_history) if counts_history else None,
+        "histories": json.dumps(histories) if histories else None,
         "optimal_params": [float(x) for x in optimal_params]
         if optimal_params is not None
         else None,
         "counts": json.dumps(counts) if counts else None,
+        "extra": json.dumps(extra) if extra else None,
     }
 
 

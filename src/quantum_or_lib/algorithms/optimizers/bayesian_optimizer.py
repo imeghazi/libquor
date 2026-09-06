@@ -1,4 +1,5 @@
 import numpy as np
+
 from ._base import BaseOptimizer
 
 
@@ -42,10 +43,26 @@ class BayesianOptimizer(BaseOptimizer):
     def num_eval_overhead(self) -> int:
         return self.init_points + 1  # +1 for the probed theta0 point
 
-    def optimize(self, evaluator, theta0, max_eval, callback=None):
+    def optimize(
+        self,
+        evaluator,
+        theta0,
+        max_eval,
+        callback=None,
+        tol: float | None = None,
+        patience: int = 10,
+        min_iterations: int = 0,
+    ):
         """
         Minimizes EvalResult.cost using Gaussian process optimization.
         Internally negates the objective since bayes_opt maximizes.
+
+        Since bayes_opt has no native per-evaluation callback for
+        early-stopping, plateau detection runs `maximize()` in successive
+        blocks of `patience` iterations, checking the best cost seen after
+        each block. This is coarser-grained than the per-step checks used
+        by other optimizers (checks every `patience` calls rather than
+        every call), but is the finest granularity bayes_opt allows.
 
         Args:
             evaluator:      callable(theta) -> EvalResult.
@@ -55,12 +72,22 @@ class BayesianOptimizer(BaseOptimizer):
                              `evaluator`.
             callback:       optional callable(theta, result) invoked on
                              every objective evaluation.
+            tol:            plateau-detection threshold. If set, stops
+                            early once the best cost found has varied by
+                            less than `tol` between two successive blocks
+                            of `patience` iterations. None (default)
+                            disables early stopping.
+            patience:       size of each optimization block, in iterations,
+                            used for plateau detection. Ignored if `tol`
+                            is None.
+            min_iterations: minimum number of `maximize()` iterations
+                            (beyond init_points) before early stopping is
+                            allowed to trigger. Ignored if `tol` is None.
 
         Returns:
             Optimized parameter array.
         """
         n = len(theta0)
-
         names = [f"p{i}" for i in range(n)]
         pbounds = {name: self.bounds for name in names}
 
@@ -70,7 +97,7 @@ class BayesianOptimizer(BaseOptimizer):
                 f"max_eval={max_eval} is too small for init_points="
                 f"{self.init_points} (needs at least {reserved} evaluations)."
             )
-        n_iter = max_eval - reserved
+        n_iter_total = max_eval - reserved
 
         def objective(**kwargs):
             theta = np.array([kwargs[name] for name in names])
@@ -85,7 +112,33 @@ class BayesianOptimizer(BaseOptimizer):
         optimizer.probe(
             params={name: float(v) for name, v in zip(names, theta0)}, lazy=True
         )
-        optimizer.maximize(init_points=self.init_points, n_iter=n_iter)
+
+        if tol is None:
+            optimizer.maximize(init_points=self.init_points, n_iter=n_iter_total)
+        else:
+            remaining = n_iter_total
+            first_block = True
+            last_best = None
+            iters_done = 0
+            while remaining > 0:
+                block = min(patience, remaining)
+                optimizer.maximize(
+                    init_points=self.init_points if first_block else 0,
+                    n_iter=block,
+                )
+                first_block = False
+                remaining -= block
+                iters_done += block
+
+                current_best = optimizer.max["target"]
+                if (
+                    last_best is not None
+                    and iters_done >= min_iterations
+                    and abs(current_best - last_best) < tol
+                ):
+                    break
+                last_best = current_best
+
         best = optimizer.max["params"]
         return np.array([best[name] for name in names])
 

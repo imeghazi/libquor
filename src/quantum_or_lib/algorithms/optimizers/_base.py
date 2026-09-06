@@ -1,6 +1,8 @@
 from abc import ABC, abstractmethod
+from collections.abc import Callable
+
 import numpy as np
-from typing import Callable, Optional
+
 from quantum_or_lib.algorithms._result import EvalResult
 
 
@@ -31,8 +33,8 @@ class BaseOptimizer(ABC):
         evaluator: Callable[[np.ndarray], EvalResult],
         theta0: np.ndarray,
         num_iterations: int,
-        callback: Optional[Callable[[np.ndarray, EvalResult], None]] = None,
-        tol: Optional[float] = None,
+        callback: Callable[[np.ndarray, EvalResult], None] | None = None,
+        tol: float | None = None,
         patience: int = 10,
         min_iterations: int = 0,
     ) -> np.ndarray:

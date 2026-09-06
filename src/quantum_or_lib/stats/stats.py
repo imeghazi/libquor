@@ -1,595 +1,492 @@
 """
 quantum_or_lib/stats/stats.py
 
-BenchmarkStats — computes derived metrics and aggregations from raw benchmark data.
+Derived metrics and aggregations computed from raw benchmark data.
 
-Designed to be run after a Benchmark.
-Reads from Parquet files produced by Benchmark.run().
-
-All metrics that can be computed from stored raw data live here, not in Benchmark.
+Designed to run after a Benchmark. Reads the Parquet files produced by
+Benchmark.run() (Parquet is the only benchmark output format). All metrics
+that can be computed from stored raw data live here, not in Benchmark —
+pure functions on Polars DataFrames.
 
 Usage:
 
-    from quantum_or_lib.stats import BenchmarkStats
+    from quantum_or_lib.stats import stats
 
-    # Load from file
-    stats = BenchmarkStats.from_parquet("./experiments/runs_2024-01-15.parquet")
-
-    # Or from a DataFrame returned by Benchmark.run()
-    stats = BenchmarkStats(df)
-
-    # Compute metrics
-    stats.compute_all(threshold=0.95)
-
-    # Inspect
-    stats.summary()
-
-    # Export
-    stats.to_csv("report.csv")
-    stats.to_parquet("report.parquet")
+    df = stats.load_parquet("./experiments/runs.parquet")
+    df = stats.compute_all(df, threshold=0.95)
+    agg = stats.aggregate(df)
+    stats.print_summary(agg)
 """
 
 import json
-from typing import Optional
 import polars as pl
 
 
-class BenchmarkStats:
+# ------------------------------------------------------------------
+# Loading
+# ------------------------------------------------------------------
+
+
+def load_parquet(path: str) -> pl.DataFrame:
+    """Loads raw benchmark data from a Parquet file and unpacks histories."""
+    return unpack_histories(pl.read_parquet(path))
+
+
+# ------------------------------------------------------------------
+# Histories unpacking
+# ------------------------------------------------------------------
+
+
+def unpack_histories(df: pl.DataFrame) -> pl.DataFrame:
     """
-    Computes derived metrics and aggregations from raw benchmark run data.
+    Decodes the `histories` JSON column (one blob per run, as written by
+    Benchmark — see quantum_or_lib.benchmarking._record) into flat list
+    columns: energy_history, best_cost_history, counts_history,
+    n_circuit_executions_history. Missing keys become null columns.
+    No-op if `histories` is absent.
 
-    All metrics requiring only stored columns are computed here:
-        - approximation ratio (needs optimal_cost)
-        - random-adjusted ratio (needs random_cost baseline)
-        - reached_optimal (needs optimal_cost)
-        - time_to_threshold (needs best_cost_history + time_to_solution)
-        - proportion_optimal_in_counts (needs counts + optimal_cost + cost_fn)
-        - all aggregations: mean, std, success_rate, threshold_rate, etc.
+    Args:
+        df: raw run DataFrame.
+
+    Returns:
+        DataFrame with histories unpacked into flat columns.
     """
+    if "histories" not in df.columns:
+        return df
 
-    def __init__(self, df: pl.DataFrame):
-        """
-        Args:
-            df: raw run DataFrame as produced by Benchmark.run().
-        """
-        self._raw = df
-        self._computed = df.clone()
-        self._aggregated: Optional[pl.DataFrame] = None
+    def _decode(s):
+        return json.loads(s) if s else {}
 
-    # ------------------------------------------------------------------
-    # Constructors
-    # ------------------------------------------------------------------
+    decoded = [_decode(s) for s in df["histories"].to_list()]
 
-    @classmethod
-    def from_parquet(cls, path: str) -> "BenchmarkStats":
-        """
-        Loads raw benchmark data from a Parquet file.
-
-        Args:
-            path: path to the Parquet file written by Benchmark.
-
-        Returns:
-            BenchmarkStats instance ready for computation.
-        """
-        return cls(pl.read_parquet(path))
-
-    @classmethod
-    def from_csv(cls, path: str) -> "BenchmarkStats":
-        """
-        Loads raw benchmark data from a CSV file.
-        List columns (energy_history etc.) are parsed from JSON strings.
-
-        Args:
-            path: path to the CSV file written by Benchmark.
-
-        Returns:
-            BenchmarkStats instance.
-        """
-        df = pl.read_csv(
-            path,
-            schema_overrides={
-                "best_bitstring": pl.String,
-                "instance_id": pl.String,
-                "config_id": pl.String,
-            },
+    out = df
+    for key in (
+        "energy_history",
+        "best_cost_history",
+        "n_circuit_executions_history",
+    ):
+        out = out.with_columns(
+            pl.Series(key, [d.get(key) for d in decoded], dtype=pl.List(pl.Float64))
         )
-        # Parse JSON string list columns back to list columns
-        for col in ["energy_history", "best_cost_history", "optimal_params"]:
-            if col in df.columns:
-                df = df.with_columns(
-                    pl.col(col).map_elements(
-                        lambda s: json.loads(s) if s and s != "null" else None,
-                        return_dtype=pl.List(pl.Float64),
-                    )
-                )
-        return cls(df)
-
-    # ------------------------------------------------------------------
-    # Metric computation
-    # ------------------------------------------------------------------
-
-    def compute_all(
-        self,
-        threshold: float = 0.95,
-        cost_fn=None,
-        random_cost: Optional[float] = None,
-        stabilize_patience: int = 5,
-        stabilize_rel_tol: float = 1e-4,
-    ) -> "BenchmarkStats":
-        """
-        Computes all available derived metrics in one call.
-
-        Args:
-            threshold:   fraction of optimal defining the threshold (0-1).
-                         e.g. 0.95 means within 5% of optimal.
-            cost_fn:     callable(bitstring) -> float, needed for proportion_optimal.
-                         If None, proportion_optimal is skipped.
-            random_cost: expected cost of a random solution, for random-adjusted ratio.
-                         If None, random_adj_ratio is skipped.
-
-        Returns:
-            Self, for chaining.
-        """
-        self.compute_approx_ratio()
-        self.compute_reached_optimal()
-        self.compute_time_to_threshold(threshold=threshold)
-        self.compute_threshold_reached(threshold=threshold)
-        self.compute_time_to_stabilize(
-            patience=stabilize_patience, rel_tol=stabilize_rel_tol
+    # counts_history is a list of dicts per iteration — kept as JSON strings
+    # per iteration rather than typed, since dict shape can vary.
+    out = out.with_columns(
+        pl.Series(
+            "counts_history",
+            [
+                [json.dumps(c) for c in d.get("counts_history", [])] or None
+                if d.get("counts_history") is not None
+                else None
+                for d in decoded
+            ],
+            dtype=pl.List(pl.Utf8),
         )
-        if random_cost is not None:
-            self.compute_random_adj_ratio(random_cost=random_cost)
-        if cost_fn is not None:
-            self.compute_proportion_optimal(cost_fn=cost_fn)
-        self.aggregate()
-        return self
+    )
+    return out
 
-    def compute_approx_ratio(self) -> "BenchmarkStats":
-        """
-        Computes approximation ratio = best_cost / optimal_cost.
-        Requires optimal_cost column to be non-null.
 
-        Returns:
-            Self, for chaining.
-        """
-        if "optimal_cost" not in self._computed.columns:
-            return self
-        self._computed = self._computed.with_columns(
-            (pl.col("best_cost") / pl.col("optimal_cost")).alias("approx_ratio")
-        )
-        return self
+# ------------------------------------------------------------------
+# Per-run metrics
+# ------------------------------------------------------------------
 
-    def compute_reached_optimal(self, tol: float = 1e-6) -> "BenchmarkStats":
-        """
-        Computes reached_optimal = (best_cost <= optimal_cost + tol).
-        Requires optimal_cost column.
 
-        Args:
-            tol: numerical tolerance for equality check.
+def compute_approx_ratio(df: pl.DataFrame) -> pl.DataFrame:
+    """Computes approx_ratio = best_cost / optimal_cost."""
+    if "optimal_cost" not in df.columns:
+        return df
+    return df.with_columns(
+        (pl.col("best_cost") / pl.col("optimal_cost")).alias("approx_ratio")
+    )
 
-        Returns:
-            Self, for chaining.
-        """
-        if "optimal_cost" not in self._computed.columns:
-            return self
-        self._computed = self._computed.with_columns(
-            (pl.col("best_cost") <= pl.col("optimal_cost") + tol).alias(
-                "reached_optimal"
-            )
-        )
-        return self
 
-    def compute_random_adj_ratio(self, random_cost: float) -> "BenchmarkStats":
-        """
-        Computes random-adjusted approximation ratio:
-            ratio = (random_cost - best_cost) / (random_cost - optimal_cost)
-            0 = no better than random, 1 = optimal.
-        Requires optimal_cost column.
+def compute_reached_optimal(df: pl.DataFrame, tol: float = 1e-6) -> pl.DataFrame:
+    """Computes reached_optimal = best_cost <= optimal_cost + tol."""
+    if "optimal_cost" not in df.columns:
+        return df
+    return df.with_columns(
+        (pl.col("best_cost") <= pl.col("optimal_cost") + tol).alias("reached_optimal")
+    )
 
-        Args:
-            random_cost: expected cost of a uniformly random solution.
 
-        Returns:
-            Self, for chaining.
-        """
-        if "optimal_cost" not in self._computed.columns:
-            return self
-        denom = random_cost - pl.col("optimal_cost")
-        self._computed = self._computed.with_columns(
-            pl.when(denom.abs() > 1e-10)
-            .then((random_cost - pl.col("best_cost")) / denom)
-            .otherwise(1.0)
-            .alias("random_adj_ratio")
-        )
-        return self
+def compute_random_adj_ratio(df: pl.DataFrame, random_cost: float) -> pl.DataFrame:
+    """
+    Computes random-adjusted approximation ratio:
+        ratio = (random_cost - best_cost) / (random_cost - optimal_cost)
+        0 = no better than random, 1 = optimal.
+    """
+    if "optimal_cost" not in df.columns:
+        return df
+    denom = random_cost - pl.col("optimal_cost")
+    return df.with_columns(
+        pl.when(denom.abs() > 1e-10)
+        .then((random_cost - pl.col("best_cost")) / denom)
+        .otherwise(1.0)
+        .alias("random_adj_ratio")
+    )
 
-    def compute_time_to_threshold(self, threshold: float = 0.95) -> "BenchmarkStats":
-        """
-        Computes time_to_threshold: the fraction of time_to_solution elapsed
-        when best_cost_history first crosses the threshold.
 
-        threshold=0.95 means best_cost <= 1.05 * optimal_cost (within 5%).
+def compute_time_to_threshold(
+    df: pl.DataFrame, threshold: float = 0.95
+) -> pl.DataFrame:
+    """
+    Computes time_to_threshold: the fraction of time_to_solution elapsed
+    when best_cost_history first crosses the threshold.
+    threshold=0.95 means best_cost <= 1.05 * optimal_cost (within 5%).
+    """
+    if "best_cost_history" not in df.columns or "optimal_cost" not in df.columns:
+        return df
 
-        Requires best_cost_history and optimal_cost columns.
-
-        Args:
-            threshold: fraction of optimal (0-1).
-
-        Returns:
-            Self, for chaining.
-        """
-        if "best_cost_history" not in self._computed.columns:
-            return self
-        if "optimal_cost" not in self._computed.columns:
-            return self
-
-        def _find_threshold_step(row) -> Optional[float]:
-            history = row["best_cost_history"]
-            optimal = row["optimal_cost"]
-            total_time = row["time_to_solution"]
-            if history is None or optimal is None or len(history) == 0:
-                return None
-            target = optimal * (2 - threshold)  # e.g. 1.05 * optimal for threshold=0.95
-            n = len(history)
-            for i, cost in enumerate(history):
-                if cost <= target:
-                    # Linearly interpolate time
-                    return total_time * (i + 1) / n
+    def _find_threshold_step(row) -> float | None:
+        history = row["best_cost_history"]
+        optimal = row["optimal_cost"]
+        total_time = row["time_to_solution"]
+        if history is None or optimal is None or len(history) == 0:
             return None
+        target = optimal * (2 - threshold)
+        n = len(history)
+        for i, cost in enumerate(history):
+            if cost <= target:
+                return total_time * (i + 1) / n
+        return None
 
-        self._computed = self._computed.with_columns(
-            pl.struct(["best_cost_history", "optimal_cost", "time_to_solution"])
-            .map_elements(_find_threshold_step, return_dtype=pl.Float64)
-            .alias("time_to_threshold")
+    return df.with_columns(
+        pl.struct(["best_cost_history", "optimal_cost", "time_to_solution"])
+        .map_elements(_find_threshold_step, return_dtype=pl.Float64)
+        .alias("time_to_threshold")
+    )
+
+
+def compute_threshold_reached(
+    df: pl.DataFrame, threshold: float = 0.95
+) -> pl.DataFrame:
+    """Computes threshold_reached = best_cost <= optimal_cost * (2 - threshold)."""
+    if "optimal_cost" not in df.columns:
+        return df
+    return df.with_columns(
+        (pl.col("best_cost") <= pl.col("optimal_cost") * (2 - threshold)).alias(
+            "threshold_reached"
         )
-        return self
+    )
 
-    def compute_threshold_reached(self, threshold: float = 0.95) -> "BenchmarkStats":
-        """
-        Computes threshold_reached = best_cost <= optimal_cost * (2 - threshold).
-        Requires optimal_cost column.
 
-        Args:
-            threshold: fraction of optimal (0-1).
+def compute_proportion_optimal(df: pl.DataFrame, cost_fn) -> pl.DataFrame:
+    """
+    Computes proportion_optimal: fraction of shots in `counts` that hit
+    the optimal cost. Requires counts (JSON string) and optimal_cost.
+    """
+    if "counts" not in df.columns or "optimal_cost" not in df.columns:
+        return df
 
-        Returns:
-            Self, for chaining.
-        """
-        if "optimal_cost" not in self._computed.columns:
-            return self
-        self._computed = self._computed.with_columns(
-            (pl.col("best_cost") <= pl.col("optimal_cost") * (2 - threshold)).alias(
-                "threshold_reached"
-            )
+    def _proportion(row) -> float | None:
+        counts_str = row["counts"]
+        optimal_cost = row["optimal_cost"]
+        if counts_str is None or optimal_cost is None:
+            return None
+        counts = json.loads(counts_str)
+        total = sum(counts.values())
+        if total == 0:
+            return None
+        n_optimal = sum(
+            v for k, v in counts.items() if abs(cost_fn(k) - optimal_cost) < 1e-6
         )
-        return self
+        return n_optimal / total
 
-    def compute_proportion_optimal(self, cost_fn) -> "BenchmarkStats":
-        """
-        Computes proportion_optimal: fraction of shots in counts that hit the optimal cost.
-        Requires counts column (JSON string) and optimal_cost column.
+    return df.with_columns(
+        pl.struct(["counts", "optimal_cost"])
+        .map_elements(_proportion, return_dtype=pl.Float64)
+        .alias("proportion_optimal")
+    )
 
-        Args:
-            cost_fn: callable(bitstring) -> float.
 
-        Returns:
-            Self, for chaining.
-        """
-        if "counts" not in self._computed.columns:
-            return self
-        if "optimal_cost" not in self._computed.columns:
-            return self
+def compute_time_to_stabilize(
+    df: pl.DataFrame,
+    patience: int = 5,
+    rel_tol: float = 1e-5,
+) -> pl.DataFrame:
+    """
+    Computes when the search plateaus: the last iteration at which
+    best_cost_history improved by more than rel_tol (relative), followed
+    by at least `patience` iterations with no further meaningful improvement.
 
-        def _proportion(row) -> Optional[float]:
-            counts_str = row["counts"]
-            optimal_cost = row["optimal_cost"]
-            if counts_str is None or optimal_cost is None:
-                return None
-            counts = json.loads(counts_str)
-            total = sum(counts.values())
-            if total == 0:
-                return None
-            n_optimal = sum(
-                v for k, v in counts.items() if abs(cost_fn(k) - optimal_cost) < 1e-6
-            )
-            return n_optimal / total
+    Adds columns:
+        - n_iters_to_stabilize: 1-based index of the last meaningful improvement.
+        - time_to_stabilize: same, scaled to time_to_solution.
+        - stabilized: True if at least `patience` flat iterations followed
+          the last improvement (plateau confirmed, not just "run ended early").
+    """
+    if "best_cost_history" not in df.columns:
+        return df
 
-        self._computed = self._computed.with_columns(
-            pl.struct(["counts", "optimal_cost"])
-            .map_elements(_proportion, return_dtype=pl.Float64)
-            .alias("proportion_optimal")
-        )
-        return self
-
-    def compute_time_to_stabilize(
-        self,
-        patience: int = 5,
-        rel_tol: float = 1e-5,
-    ) -> "BenchmarkStats":
-        """
-        Computes when the search plateaus: the last iteration at which
-        best_cost_history improved by more than rel_tol (relative), followed
-        by at least `patience` iterations with no further meaningful improvement.
-
-        Adds three columns:
-            - n_iters_to_stabilize: iteration index (1-based) of the last
-            meaningful improvement.
-            - time_to_stabilize: same, scaled to time_to_solution (like
-            time_to_threshold).
-            - stabilized: True if at least `patience` flat iterations were
-            observed after the last improvement (i.e. the plateau is
-            actually confirmed, not just "run ended early").
-
-        Requires best_cost_history column.
-
-        Args:
-            patience: number of consecutive non-improving iterations required
-                    to consider the search plateaued.
-            rel_tol:  relative improvement threshold below which a step is
-                    considered "no improvement" (e.g. 1e-4 = 0.001%).
-
-        Returns:
-            Self, for chaining.
-        """
-        if "best_cost_history" not in self._computed.columns:
-            return self
-
-        def _find_stabilize_info(row) -> dict:
-            history = row["best_cost_history"]
-            total_time = row["time_to_solution"]
-            if history is None or len(history) < 2:
-                return {
-                    "n_iters_to_stabilize": None,
-                    "time_to_stabilize": None,
-                    "stabilized": None,
-                }
-
-            n = len(history)
-            last_improvement_idx = 0
-            for i in range(1, n):
-                prev, curr = history[i - 1], history[i]
-                denom = abs(prev) if abs(prev) > 1e-12 else 1.0
-                rel_improvement = (prev - curr) / denom
-                if rel_improvement > rel_tol:
-                    last_improvement_idx = i
-
-            trailing_flat_iters = (n - 1) - last_improvement_idx
-            stabilized = trailing_flat_iters >= patience
-            n_iters = last_improvement_idx + 1
-            time_val = total_time * n_iters / n if total_time is not None else None
+    def _find_stabilize_info(row) -> dict:
+        history = row["best_cost_history"]
+        total_time = row["time_to_solution"]
+        if history is None or len(history) < 2:
             return {
-                "n_iters_to_stabilize": float(n_iters),
-                "time_to_stabilize": time_val,
-                "stabilized": stabilized,
+                "n_iters_to_stabilize": None,
+                "time_to_stabilize": None,
+                "stabilized": None,
             }
 
-        self._computed = self._computed.with_columns(
-            pl.struct(["best_cost_history", "time_to_solution"])
-            .map_elements(
-                _find_stabilize_info,
-                return_dtype=pl.Struct(
-                    {
-                        "n_iters_to_stabilize": pl.Float64,
-                        "time_to_stabilize": pl.Float64,
-                        "stabilized": pl.Boolean,
-                    }
-                ),
-            )
-            .alias("_stabilize_info")
-        ).unnest("_stabilize_info")
-        return self
+        n = len(history)
+        last_improvement_idx = 0
+        for i in range(1, n):
+            prev, curr = history[i - 1], history[i]
+            denom = abs(prev) if abs(prev) > 1e-12 else 1.0
+            rel_improvement = (prev - curr) / denom
+            if rel_improvement > rel_tol:
+                last_improvement_idx = i
 
-    # ------------------------------------------------------------------
-    # Aggregation
-    # ------------------------------------------------------------------
-
-    def aggregate(self) -> "BenchmarkStats":
-        """
-        Computes aggregated statistics grouped by (algorithm, problem_name,
-        problem_size, instance_id). Stored in self._aggregated.
-
-        Aggregations computed:
-            - mean, std, min of best_cost
-            - mean, std of time_to_solution
-            - mean, std of approx_ratio (if computed)
-            - mean, std of random_adj_ratio (if computed)
-            - success_rate = mean(reached_optimal)
-            - n_runs_reached_optimal = sum(reached_optimal)
-            - threshold_rate = mean(threshold_reached)
-            - n_runs_reached_threshold = sum(threshold_reached)
-            - mean, std of time_to_threshold
-            - mean, std of proportion_optimal
-            - n_runs (count)
-
-        Returns:
-            Self, for chaining.
-        """
-        group_keys = [
-            "config_id",
-            "algorithm",
-            "problem_name",
-            "problem_size",
-            "instance_id",
-        ]
-        aggs = [
-            pl.len().alias("n_runs"),
-            pl.col("best_cost").mean().alias("mean_best_cost"),
-            pl.col("best_cost").std().alias("std_best_cost"),
-            pl.col("best_cost").min().alias("min_best_cost"),
-            pl.col("time_to_solution").mean().alias("mean_time"),
-            pl.col("time_to_solution").std().alias("std_time"),
-        ]
-
-        # Optional metrics — only if column exists
-        optional = {
-            "approx_ratio": ("mean_approx_ratio", "std_approx_ratio"),
-            "random_adj_ratio": ("mean_random_adj_ratio", "std_random_adj_ratio"),
-            "time_to_threshold": ("mean_time_to_threshold", "std_time_to_threshold"),
-            "time_to_stabilize": ("mean_time_to_stabilize", "std_time_to_stabilize"),
-            "proportion_optimal": ("mean_proportion_optimal", "std_proportion_optimal"),
-            "n_circuit_executions": (
-                "mean_circuit_executions",
-                "std_circuit_executions",
-            ),
+        trailing_flat_iters = (n - 1) - last_improvement_idx
+        stabilized = trailing_flat_iters >= patience
+        n_iters = last_improvement_idx + 1
+        time_val = total_time * n_iters / n if total_time is not None else None
+        return {
+            "n_iters_to_stabilize": float(n_iters),
+            "time_to_stabilize": time_val,
+            "stabilized": stabilized,
         }
-        for col, (mean_name, std_name) in optional.items():
-            if col in self._computed.columns:
-                aggs += [
-                    pl.col(col).mean().alias(mean_name),
-                    pl.col(col).std().alias(std_name),
-                ]
 
-        # Boolean metrics
-        for col, (sum_name, rate_name) in {
-            "reached_optimal": ("n_runs_reached_optimal", "success_rate"),
-            "threshold_reached": ("n_runs_reached_threshold", "threshold_rate"),
-            "stabilized": ("n_runs_stabilized", "stabilize_rate"),
-        }.items():
-            if col in self._computed.columns:
-                aggs += [
-                    pl.col(col).sum().alias(sum_name),
-                    pl.col(col).mean().alias(rate_name),
-                ]
-
-        self._aggregated = self._computed.group_by(group_keys).agg(aggs)
-        return self
-
-    def aggregate_by_experiment(self) -> pl.DataFrame:
-        """
-        Further aggregates over instances, grouped by (algorithm, problem_name).
-        Computes instance-level success metrics.
-
-        Returns:
-            Polars DataFrame with one row per (algorithm, problem_name).
-        """
-        if self._aggregated is None:
-            self.aggregate()
-
-        aggs = [pl.col("n_runs").sum()]
-
-        for col in [
-            "mean_best_cost",
-            "mean_time",
-            "mean_approx_ratio",
-            "mean_random_adj_ratio",
-            "success_rate",
-            "threshold_rate",
-        ]:
-            if col in self._aggregated.columns:
-                aggs.append(pl.col(col).mean().alias(f"overall_{col}"))
-
-        for col in ["success_rate", "threshold_rate"]:
-            if col in self._aggregated.columns:
-                aggs += [
-                    (pl.col(col) == 1.0)
-                    .sum()
-                    .alias(f"n_instances_{col.replace('_rate', '')}_100pct"),
-                    (pl.col(col) > 0.0)
-                    .sum()
-                    .alias(f"n_instances_{col.replace('_rate', '')}_any"),
-                ]
-
-        return self._aggregated.group_by(
-            ["config_id", "algorithm", "problem_name"]
-        ).agg(aggs)
-
-    # ------------------------------------------------------------------
-    # Output
-    # ------------------------------------------------------------------
-
-    def summary(self, by_instance: bool = False):
-        """
-        Prints a summary table to the terminal.
-
-        Args:
-            by_instance: if True, shows per-instance aggregation.
-                         if False, shows experiment-level aggregation.
-        """
-        if self._aggregated is None:
-            self.aggregate()
-
-        if by_instance:
-            df = self._aggregated.sort(["config_id", "instance_id"])
-        else:
-            df = self.aggregate_by_experiment().sort("config_id")
-
-        cols = [c for c in df.columns if c not in ("config_id",)]
-        print(
-            "\n=== "
-            + ("Per-Instance" if by_instance else "Experiment")
-            + " Summary ==="
+    return df.with_columns(
+        pl.struct(["best_cost_history", "time_to_solution"])
+        .map_elements(
+            _find_stabilize_info,
+            return_dtype=pl.Struct(
+                {
+                    "n_iters_to_stabilize": pl.Float64,
+                    "time_to_stabilize": pl.Float64,
+                    "stabilized": pl.Boolean,
+                }
+            ),
         )
-        with pl.Config(tbl_rows=100, tbl_cols=20, fmt_str_lengths=30):
-            print(df.select(cols))
+        .alias("_stabilize_info")
+    ).unnest("_stabilize_info")
 
-    def to_csv(self, path: str, aggregated: bool = False):
-        """
-        Exports data to CSV.
 
-        Args:
-            path:       output file path.
-            aggregated: if True, exports aggregated stats.
-                        if False, exports run-level computed data.
-        """
-        df = (
-            self._aggregated
-            if aggregated and self._aggregated is not None
-            else self._computed
+def compute_all(
+    df: pl.DataFrame,
+    threshold: float = 0.95,
+    cost_fn=None,
+    random_cost: float | None = None,
+    stabilize_patience: int = 5,
+    stabilize_rel_tol: float = 1e-4,
+) -> pl.DataFrame:
+    """
+    Computes all available derived metrics in one call.
+
+    Args:
+        df:                  raw run DataFrame, already passed through
+                             unpack_histories (see load_parquet).
+        threshold:           fraction of optimal defining the threshold (0-1).
+                             e.g. 0.95 means within 5% of optimal.
+        cost_fn:             callable(bitstring) -> float, needed for
+                             proportion_optimal. If None, skipped.
+        random_cost:         expected cost of a random solution, for
+                             random-adjusted ratio. If None, skipped.
+        stabilize_patience:  see compute_time_to_stabilize.
+        stabilize_rel_tol:   see compute_time_to_stabilize.
+
+    Returns:
+        DataFrame with all derived metric columns added.
+    """
+    df = compute_approx_ratio(df)
+    df = compute_reached_optimal(df)
+    df = compute_time_to_threshold(df, threshold=threshold)
+    df = compute_threshold_reached(df, threshold=threshold)
+    df = compute_time_to_stabilize(
+        df, patience=stabilize_patience, rel_tol=stabilize_rel_tol
+    )
+    if random_cost is not None:
+        df = compute_random_adj_ratio(df, random_cost=random_cost)
+    if cost_fn is not None:
+        df = compute_proportion_optimal(df, cost_fn=cost_fn)
+    return df
+
+
+# ------------------------------------------------------------------
+# Aggregation
+# ------------------------------------------------------------------
+
+
+def aggregate(df: pl.DataFrame) -> pl.DataFrame:
+    """
+    Computes aggregated statistics grouped by (config_id, algorithm,
+    problem_name, problem_size, instance_id).
+
+    Aggregations computed:
+        - mean, std, min of best_cost
+        - mean, std of time_to_solution
+        - mean, std of approx_ratio / random_adj_ratio (if present)
+        - success_rate = mean(reached_optimal), n_runs_reached_optimal = sum
+        - threshold_rate = mean(threshold_reached), n_runs_reached_threshold = sum
+        - stabilize_rate = mean(stabilized), n_runs_stabilized = sum
+        - mean, std of time_to_threshold / time_to_stabilize / proportion_optimal
+        - mean, std of n_circuit_executions
+        - n_runs (count)
+
+    Args:
+        df: run-level DataFrame, with derived metrics already computed
+            (see compute_all).
+
+    Returns:
+        Aggregated DataFrame, one row per (config_id, instance_id).
+    """
+    group_keys = [
+        "config_id",
+        "algorithm",
+        "problem_name",
+        "problem_size",
+        "instance_id",
+    ]
+    aggs = [
+        pl.len().alias("n_runs"),
+        pl.col("best_cost").mean().alias("mean_best_cost"),
+        pl.col("best_cost").std().alias("std_best_cost"),
+        pl.col("best_cost").min().alias("min_best_cost"),
+        pl.col("time_to_solution").mean().alias("mean_time"),
+        pl.col("time_to_solution").std().alias("std_time"),
+    ]
+
+    optional = {
+        "approx_ratio": ("mean_approx_ratio", "std_approx_ratio"),
+        "random_adj_ratio": ("mean_random_adj_ratio", "std_random_adj_ratio"),
+        "time_to_threshold": ("mean_time_to_threshold", "std_time_to_threshold"),
+        "time_to_stabilize": ("mean_time_to_stabilize", "std_time_to_stabilize"),
+        "proportion_optimal": ("mean_proportion_optimal", "std_proportion_optimal"),
+        "n_circuit_executions": ("mean_circuit_executions", "std_circuit_executions"),
+    }
+    for col, (mean_name, std_name) in optional.items():
+        if col in df.columns:
+            aggs += [
+                pl.col(col).mean().alias(mean_name),
+                pl.col(col).std().alias(std_name),
+            ]
+
+    for col, (sum_name, rate_name) in {
+        "reached_optimal": ("n_runs_reached_optimal", "success_rate"),
+        "threshold_reached": ("n_runs_reached_threshold", "threshold_rate"),
+        "stabilized": ("n_runs_stabilized", "stabilize_rate"),
+    }.items():
+        if col in df.columns:
+            aggs += [
+                pl.col(col).sum().alias(sum_name),
+                pl.col(col).mean().alias(rate_name),
+            ]
+
+    return df.group_by(group_keys).agg(aggs)
+
+
+def aggregate_by_experiment(aggregated: pl.DataFrame) -> pl.DataFrame:
+    """
+    Further aggregates over instances, grouped by (config_id, algorithm,
+    problem_name). Computes instance-level success metrics.
+
+    Args:
+        aggregated: DataFrame returned by aggregate().
+
+    Returns:
+        DataFrame with one row per (config_id, algorithm, problem_name).
+    """
+    aggs = [pl.col("n_runs").sum()]
+
+    for col in [
+        "mean_best_cost",
+        "mean_time",
+        "mean_approx_ratio",
+        "mean_random_adj_ratio",
+        "success_rate",
+        "threshold_rate",
+    ]:
+        if col in aggregated.columns:
+            aggs.append(pl.col(col).mean().alias(f"overall_{col}"))
+
+    for col in ["success_rate", "threshold_rate"]:
+        if col in aggregated.columns:
+            aggs += [
+                (pl.col(col) == 1.0)
+                .sum()
+                .alias(f"n_instances_{col.replace('_rate', '')}_100pct"),
+                (pl.col(col) > 0.0)
+                .sum()
+                .alias(f"n_instances_{col.replace('_rate', '')}_any"),
+            ]
+
+    return aggregated.group_by(["config_id", "algorithm", "problem_name"]).agg(aggs)
+
+
+# ------------------------------------------------------------------
+# Output
+# ------------------------------------------------------------------
+
+
+def print_summary(aggregated: pl.DataFrame, by_instance: bool = False):
+    """
+    Prints a summary table to the terminal.
+
+    Args:
+        aggregated:  DataFrame returned by aggregate().
+        by_instance: if True, prints per-instance rows.
+                     if False, prints experiment-level aggregation
+                     (via aggregate_by_experiment).
+    """
+    df = (
+        aggregated.sort(["config_id", "instance_id"])
+        if by_instance
+        else aggregate_by_experiment(aggregated).sort("config_id")
+    )
+    cols = [c for c in df.columns if c != "config_id"]
+    print("\n=== " + ("Per-Instance" if by_instance else "Experiment") + " Summary ===")
+    with pl.Config(tbl_rows=100, tbl_cols=20, fmt_str_lengths=30):
+        print(df.select(cols))
+
+
+def write_parquet(df: pl.DataFrame, path: str):
+    """Writes a DataFrame (run-level or aggregated) to Parquet."""
+    df.write_parquet(path)
+    print(f"Exported to {path}")
+
+
+def write_csv(df: pl.DataFrame, path: str):
+    """
+    Writes a DataFrame (run-level or aggregated) to CSV. List columns are
+    serialized to JSON strings first, since CSV has no native list type.
+
+    Args:
+        df:   DataFrame to export.
+        path: output file path.
+    """
+    list_cols = [c for c, t in df.schema.items() if isinstance(t, pl.List)]
+    if list_cols:
+        df = df.with_columns(
+            [
+                pl.col(c).map_elements(json.dumps, return_dtype=pl.Utf8)
+                for c in list_cols
+            ]
         )
-        # Serialize list columns to JSON strings
-        list_cols = [c for c, t in df.schema.items() if isinstance(t, pl.List)]
-        if list_cols:
-            df = df.with_columns([pl.col(c).cast(pl.Utf8) for c in list_cols])
-        df.write_csv(path)
-        print(f"Exported to {path}")
+    df.write_csv(path)
+    print(f"Exported to {path}")
 
-    def to_parquet(self, path: str, aggregated: bool = False):
-        """
-        Exports data to Parquet.
 
-        Args:
-            path:       output file path.
-            aggregated: if True, exports aggregated stats.
-                        if False, exports run-level computed data.
-        """
-        df = (
-            self._aggregated
-            if aggregated and self._aggregated is not None
-            else self._computed
-        )
-        df.write_parquet(path)
-        print(f"Exported to {path}")
+# ------------------------------------------------------------------
+# Filtering
+# ------------------------------------------------------------------
 
-    # ------------------------------------------------------------------
-    # Data access
-    # ------------------------------------------------------------------
 
-    @property
-    def runs(self) -> pl.DataFrame:
-        """Returns the run-level DataFrame with all computed metrics."""
-        return self._computed
+def filter_runs(
+    df: pl.DataFrame, algorithm: str | None = None, problem_name: str | None = None
+) -> pl.DataFrame:
+    """
+    Returns a filtered run DataFrame for a subset of algorithms or problems.
 
-    @property
-    def aggregated(self) -> Optional[pl.DataFrame]:
-        """Returns the aggregated DataFrame, or None if aggregate() not called."""
-        return self._aggregated
+    Args:
+        df:           run-level DataFrame.
+        algorithm:    filter to this algorithm name.
+        problem_name: filter to this problem name.
 
-    def filter(
-        self, algorithm: str = None, problem_name: str = None
-    ) -> "BenchmarkStats":
-        """
-        Returns a filtered BenchmarkStats for a subset of algorithms or problems.
-
-        Args:
-            algorithm:    filter to this algorithm name.
-            problem_name: filter to this problem name.
-
-        Returns:
-            New BenchmarkStats instance with filtered data.
-        """
-        df = self._computed
-        if algorithm:
-            df = df.filter(pl.col("algorithm") == algorithm)
-        if problem_name:
-            df = df.filter(pl.col("problem_name") == problem_name)
-        return BenchmarkStats(df)
+    Returns:
+        Filtered DataFrame.
+    """
+    if algorithm:
+        df = df.filter(pl.col("algorithm") == algorithm)
+    if problem_name:
+        df = df.filter(pl.col("problem_name") == problem_name)
+    return df

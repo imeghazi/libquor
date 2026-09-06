@@ -41,14 +41,11 @@ Usage:
     results_df = benchmark.run(shard_id=SLURM_ARRAY_TASK_ID, n_shards=SLURM_ARRAY_TASK_COUNT)
 """
 
-import glob
 import json
 import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Optional
 
 import polars as pl
 from tqdm import tqdm
@@ -95,14 +92,14 @@ class Benchmark:
         algorithms: list[AlgorithmConfig],
         runner,
         problem=None,
-        problems: Optional[list] = None,
-        problem_factory: Optional[Callable] = None,
-        instance_params: Optional[list] = None,
+        problems: list | None = None,
+        problem_factory: Callable | None = None,
+        instance_params: list | None = None,
         n_instances: int = 1,
         n_runs_per_instance: int = 10,
         include_ilp: bool = False,
         ilp_solver=None,
-        metrics: Optional[MetricsConfig] = None,
+        metrics: MetricsConfig | None = None,
         output_dir: str = "./experiments/",
         output_level: OutputLevel = OutputLevel.COMPACT,
         experiment_name: str = "",
@@ -293,7 +290,7 @@ class Benchmark:
 
     def _resolve_optimal_costs(
         self, work_items: list[WorkItem]
-    ) -> dict[str, Optional[float]]:
+    ) -> dict[str, float | None]:
         """
         Computes ILP/exact optimal cost once per distinct instance present
         in this shard's work items.
@@ -328,11 +325,16 @@ class Benchmark:
     def _run_once(
         self,
         item: WorkItem,
-        optimal_cost: Optional[float],
+        optimal_cost: float | None,
         show_debug: bool,
     ) -> dict:
         """
         Runs a single algorithm on a single instance and returns a run record.
+
+        Circuit execution counts come directly from the algorithm's result
+        (histories["n_circuit_executions_history"]), which every
+        VariationalAlgorithm populates generically regardless of optimizer
+        or gradient estimator used. No runner wrapping is needed here.
 
         Args:
             item:         work item describing the instance/algorithm/run index.
@@ -356,24 +358,6 @@ class Benchmark:
             **algo_config.init_kwargs,
         )
 
-        n_circuit_executions = 0
-        original_execute = runner.execute
-        original_execute_compiled = getattr(runner, "execute_compiled", None)
-
-        def counting_execute(circuit, shots):
-            nonlocal n_circuit_executions
-            n_circuit_executions += 1
-            return original_execute(circuit, shots)
-
-        def counting_execute_compiled(compiled, params, shots):
-            nonlocal n_circuit_executions
-            n_circuit_executions += 1
-            return original_execute_compiled(compiled, params, shots)
-
-        runner.execute = counting_execute
-        if original_execute_compiled:
-            runner.execute_compiled = counting_execute_compiled
-
         start = time.time()
         result = algorithm.run(
             **algo_config.run_kwargs,
@@ -381,14 +365,14 @@ class Benchmark:
         )
         elapsed = time.time() - start
 
-        runner.execute = original_execute
-        if original_execute_compiled:
-            runner.execute_compiled = original_execute_compiled
+        histories = result.histories or {}
+        n_exec_history = histories.get("n_circuit_executions_history")
+        n_circuit_executions = sum(n_exec_history) if n_exec_history else None
 
         if show_debug:
             tqdm.write(
                 f"      circuit_executions={n_circuit_executions}  "
-                f"energy_iters={len(result.energy_history)}"
+                f"energy_iters={len(histories.get('energy_history', []))}"
             )
 
         self._run_id += 1
@@ -413,22 +397,40 @@ class Benchmark:
             if self.metrics.n_circuit_executions
             else None,
             optimal_cost=optimal_cost if self.metrics.optimal_cost else None,
-            energy_history=result.energy_history
-            if self.metrics.energy_history
-            else None,
-            best_cost_history=self._extract_best_cost_history(result)
-            if self.metrics.best_cost_history
-            else None,
-            counts_history=result.counts_history
-            if self.metrics.counts_history
-            else None,
+            histories=self._filter_histories(histories),
             optimal_params=list(result.optimal_params)
             if self.metrics.optimal_params and result.optimal_params is not None
             else None,
             counts=result.counts if self.metrics.counts else None,
+            extra=result.extra if getattr(result, "extra", None) else None,
         )
 
-    def _run_ilp(self, instance, show_verbose: bool) -> Optional[float]:
+    def _filter_histories(self, histories: dict) -> dict | None:
+        """
+        Keeps only the history keys enabled by MetricsConfig, plus
+        n_circuit_executions_history which is always kept (needed to
+        derive n_circuit_executions and cheap to store).
+
+        Args:
+            histories: raw histories dict from the algorithm's result.
+
+        Returns:
+            Filtered histories dict, or None if empty.
+        """
+        keep = {}
+        if self.metrics.energy_history and "energy_history" in histories:
+            keep["energy_history"] = histories["energy_history"]
+        if self.metrics.best_cost_history and "best_cost_history" in histories:
+            keep["best_cost_history"] = histories["best_cost_history"]
+        if self.metrics.counts_history and "counts_history" in histories:
+            keep["counts_history"] = histories["counts_history"]
+        if "n_circuit_executions_history" in histories:
+            keep["n_circuit_executions_history"] = histories[
+                "n_circuit_executions_history"
+            ]
+        return keep or None
+
+    def _run_ilp(self, instance, show_verbose: bool) -> float | None:
         """
         Runs the ILP solver on the instance and returns the optimal cost.
 
@@ -454,28 +456,6 @@ class Benchmark:
             tqdm.write(f"  Warning: ILP failed - {e}. Continuing without ground truth.")
             return None
 
-    def _extract_best_cost_history(self, result) -> Optional[list]:
-        """
-        Extracts best-cost-so-far history from an OptimizationResult.
-
-        For Grover: energy_history already tracks best cost per improvement.
-        For variational: computes running minimum of energy_history.
-
-        Args:
-            result: OptimizationResult.
-
-        Returns:
-            List of best costs over iterations, or None if no history.
-        """
-        if not result.energy_history:
-            return None
-        best_so_far = []
-        current_best = float("inf")
-        for cost in result.energy_history:
-            current_best = min(current_best, cost)
-            best_so_far.append(current_best)
-        return best_so_far
-
     def _get_instance_id(self, instance) -> str:
         """
         Returns a string identifier for a problem instance.
@@ -495,7 +475,7 @@ class Benchmark:
     # Output paths and persistence
     # ------------------------------------------------------------------
 
-    def _build_output_paths(self, shard_id: int, n_shards: int) -> tuple[str, str, str]:
+    def _build_output_paths(self, shard_id: int, n_shards: int) -> tuple[str, str]:
         """
         Builds Parquet/JSONL output paths for this run.
 
@@ -528,29 +508,6 @@ class Benchmark:
         """
         with open(self._jsonl_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(record) + "\n")
-
-    def _write_csv(self, df: pl.DataFrame, path: str):
-        """
-        Exports the full DataFrame to CSV. List columns are serialized as
-        joined strings for readability.
-
-        Args:
-            df: full run DataFrame.
-        """
-        csv_df = df.with_columns(
-            [
-                pl.col("energy_history")
-                .list.eval(pl.element().cast(pl.String))
-                .list.join(", "),
-                pl.col("best_cost_history")
-                .list.eval(pl.element().cast(pl.String))
-                .list.join(", "),
-                pl.col("optimal_params")
-                .list.eval(pl.element().cast(pl.String))
-                .list.join(", "),
-            ]
-        )
-        csv_df.write_csv(path)
 
     # ------------------------------------------------------------------
     # Reporting

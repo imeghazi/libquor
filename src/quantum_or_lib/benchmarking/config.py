@@ -4,9 +4,11 @@ quantum_or_lib/benchmarking/config.py
 Configuration dataclasses for the Benchmark class.
 """
 
+import hashlib
+import json as _json
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Optional, Callable
-import hashlib, json as _json
+from typing import Any
 
 
 @dataclass
@@ -58,7 +60,7 @@ class AlgorithmConfig:
     init_kwargs: dict = field(default_factory=dict)
     run_kwargs: dict = field(default_factory=dict)
     runner: Any = None  # optional per-algorithm runner override
-    problem_wrapper: Optional[Callable] = None
+    problem_wrapper: Callable | None = None
     # callable(raw_instance) -> QuantumOptimizationProblem
     # if None, uses the benchmark's problem directly
 
