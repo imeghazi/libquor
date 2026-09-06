@@ -2,6 +2,8 @@
 quantum_or_lib/algorithms/fvqe.py
 """
 
+from collections.abc import Callable
+
 import numpy as np
 from tqdm import tqdm
 
@@ -66,8 +68,8 @@ class FVQE(VariationalAlgorithm):
         num_shots: int = 1024,
         initial_params: np.ndarray = None,
         tau: int | None = None,
-        ansatz: callable | None = None,
-        state_prep: callable | None = None,
+        ansatz: Callable | None = None,
+        state_prep: Callable | None = None,
         optimizer=None,
         output_level: OutputLevel = OutputLevel.COMPACT,
         tol: float | None = None,

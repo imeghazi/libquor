@@ -19,8 +19,9 @@ Usage:
 """
 
 import json
-import polars as pl
 
+import numpy as np
+import polars as pl
 
 # ------------------------------------------------------------------
 # Loading
@@ -130,8 +131,12 @@ def compute_time_to_threshold(
 ) -> pl.DataFrame:
     """
     Computes time_to_threshold: the fraction of time_to_solution elapsed
-    when best_cost_history first crosses the threshold.
-    threshold=0.95 means best_cost <= 1.05 * optimal_cost (within 5%).
+    when the running-minimum of best_cost_history first crosses the
+    threshold. threshold=0.95 means best_cost <= 1.05 * optimal_cost.
+
+    best_cost_history is stored raw (per-iteration minimum, not yet a
+    running minimum) — this function applies cum_min internally before
+    computing the crossing point.
     """
     if "best_cost_history" not in df.columns or "optimal_cost" not in df.columns:
         return df
@@ -142,9 +147,10 @@ def compute_time_to_threshold(
         total_time = row["time_to_solution"]
         if history is None or optimal is None or len(history) == 0:
             return None
+        running_min = np.minimum.accumulate(history)
         target = optimal * (2 - threshold)
-        n = len(history)
-        for i, cost in enumerate(history):
+        n = len(running_min)
+        for i, cost in enumerate(running_min):
             if cost <= target:
                 return total_time * (i + 1) / n
         return None
@@ -204,15 +210,9 @@ def compute_time_to_stabilize(
     rel_tol: float = 1e-5,
 ) -> pl.DataFrame:
     """
-    Computes when the search plateaus: the last iteration at which
-    best_cost_history improved by more than rel_tol (relative), followed
-    by at least `patience` iterations with no further meaningful improvement.
-
-    Adds columns:
-        - n_iters_to_stabilize: 1-based index of the last meaningful improvement.
-        - time_to_stabilize: same, scaled to time_to_solution.
-        - stabilized: True if at least `patience` flat iterations followed
-          the last improvement (plateau confirmed, not just "run ended early").
+    Computes when the search plateaus, using the running-minimum of
+    best_cost_history (raw per-iteration values are turned into a
+    monotone curve internally via cum_min before detecting the plateau).
     """
     if "best_cost_history" not in df.columns:
         return df
@@ -227,10 +227,11 @@ def compute_time_to_stabilize(
                 "stabilized": None,
             }
 
-        n = len(history)
+        running_min = np.minimum.accumulate(history)
+        n = len(running_min)
         last_improvement_idx = 0
         for i in range(1, n):
-            prev, curr = history[i - 1], history[i]
+            prev, curr = running_min[i - 1], running_min[i]
             denom = abs(prev) if abs(prev) > 1e-12 else 1.0
             rel_improvement = (prev - curr) / denom
             if rel_improvement > rel_tol:

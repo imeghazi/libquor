@@ -6,6 +6,7 @@ Not part of the public API.
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 
 import numpy as np
 from tqdm import tqdm
@@ -115,7 +116,7 @@ class VariationalAlgorithm(BaseAlgorithm):
         pbar: tqdm,
         show_verbose: bool,
         show_debug: bool,
-        extra_log: callable | None = None,
+        extra_log: Callable | None = None,
     ) -> tuple[np.ndarray, dict]:
         """
         Runs the shared optimizer loop, wrapping self.evaluate to count

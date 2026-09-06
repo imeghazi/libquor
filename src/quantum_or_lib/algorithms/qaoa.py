@@ -24,6 +24,8 @@ Usage:
     result = algorithm.run(p=3, state_prep=warm_start)
 """
 
+from collections.abc import Callable
+
 import numpy as np
 from tqdm import tqdm
 
@@ -87,7 +89,7 @@ class QAOA(VariationalAlgorithm):
         p: int = 1,
         num_shots: int = 1024,
         initial_params: np.ndarray = None,
-        state_prep: callable | None = None,
+        state_prep: Callable | None = None,
         max_eval: int | None = None,
         optimizer=None,
         output_level: OutputLevel = OutputLevel.COMPACT,
@@ -103,7 +105,7 @@ class QAOA(VariationalAlgorithm):
             num_shots:      number of shots for final sampling.
             initial_params: initial gamma and beta, shape (2*p,).
                             Defaults to random uniform in [0, 2π].
-            state_prep:     callable() -> QCircuit.
+            state_prep:     Callable() -> QCircuit.
                             Defaults to problem.get_state_preparation.
             max_eval:       budget on the total number of optimizer update
                             steps. Used for progress bar when set.
@@ -226,13 +228,13 @@ class QAOA(VariationalAlgorithm):
         )
 
     def _build_circuit(
-        self, state_prep: callable, p: int, with_measurements: bool
+        self, state_prep: Callable, p: int, with_measurements: bool
     ) -> QCircuit:
         """
         Builds a symbolic QAOA circuit.
 
         Args:
-            state_prep:        callable() -> QCircuit.
+            state_prep:        Callable() -> QCircuit.
             p:                 number of QAOA layers.
             with_measurements: if True, appends measurements on decision qubits.
 
@@ -270,7 +272,7 @@ class QAOA(VariationalAlgorithm):
     def build_circuit(
         self,
         p: int,
-        state_prep: callable | None = None,
+        state_prep: Callable | None = None,
     ) -> QCircuit:
         """
         Public helper: builds a concrete QAOA circuit from a flat params array.
