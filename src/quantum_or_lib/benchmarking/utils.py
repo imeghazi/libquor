@@ -159,8 +159,5 @@ def merge_shards(
     if delete_shards:
         for p in shard_paths:
             os.remove(p)
-            csv_p = p.replace(".parquet", ".csv")
-            if os.path.exists(csv_p):
-                os.remove(csv_p)
 
     return merged
