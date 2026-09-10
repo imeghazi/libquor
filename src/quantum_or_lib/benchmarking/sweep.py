@@ -4,16 +4,15 @@ quantum_or_lib/benchmarking/sweep.py
 Generates lists of AlgorithmConfig from the cartesian product of named axes,
 so that combinatorial experiments (encoding x ansatz x ...) do not require
 one hand-written AlgorithmConfig block per combination.
+
+Pure config generation — no I/O, no dependency on sharding or output format.
+See io.py for merging sharded output files.
 """
 
-import glob
 import inspect
-import os
 from collections.abc import Callable
 from itertools import product
-from typing import Any, Optional
-
-import polars as pl
+from typing import Any
 
 from quantum_or_lib.benchmarking.config import AlgorithmConfig
 
@@ -21,9 +20,9 @@ from quantum_or_lib.benchmarking.config import AlgorithmConfig
 def sweep(
     cls: Any,
     axes: dict[str, dict[str, Any]],
-    problem_wrapper_factory: Optional[Callable[..., Callable]] = None,
-    base_run_kwargs: Optional[dict] = None,
-    name_template: Optional[str] = None,
+    problem_wrapper_factory: Callable[..., Callable] | None = None,
+    base_run_kwargs: dict | None = None,
+    name_template: str | None = None,
 ) -> list[AlgorithmConfig]:
     """
     Builds one AlgorithmConfig per combination in the cartesian product of axes.
@@ -92,72 +91,3 @@ def sweep(
         )
 
     return configs
-
-
-def merge_shards(
-    output_dir: str,
-    experiment_name: str,
-    run_id: str,
-    delete_shards: bool = False,
-) -> pl.DataFrame:
-    """
-    Merges all sharded parquet files matching an experiment name + run_id
-    into a single unified parquet file.
-
-    Args:
-        output_dir:      directory containing the shard parquet files.
-        experiment_name: experiment_name used when the Benchmark was created.
-        run_id:         the exact run_id passed to Benchmark for this run,
-                        so shards from unrelated/older runs of the same
-                        experiment_name are never mixed in.
-        delete_shards:   if True, deletes the individual shard parquet files
-                        after a successful merge.
-
-    Returns:
-        The merged Polars DataFrame.
-
-    Raises:
-        FileNotFoundError: if no matching shard files are found.
-    """
-    pattern = os.path.join(
-        output_dir, f"{run_id}-*-{experiment_name}-runs-shard*of*.parquet"
-    )
-    shard_paths = sorted(glob.glob(pattern))
-
-    if not shard_paths:
-        raise FileNotFoundError(
-            f"No shard parquet files found for experiment '{experiment_name}' "
-            f"in {output_dir} (pattern: {pattern})."
-        )
-
-    dfs = [pl.read_parquet(p) for p in shard_paths]
-    merged = pl.concat(dfs, how="diagonal_relaxed")
-
-    # Dedup safety net: in case a shard was re-run and files were not cleaned up.
-    if "run_id" in merged.columns:
-        n_before = merged.height
-        merged = merged.unique(subset=["run_id"], keep="first")
-        if merged.height != n_before:
-            print(
-                f"  Warning: dropped {n_before - merged.height} duplicate "
-                f"run_id(s) during merge."
-            )
-
-    parquet_path = os.path.join(
-        output_dir, f"{run_id}-{experiment_name}-runs_merged.parquet"
-    )
-
-    merged.write_parquet(parquet_path)
-
-    print(f"\n{'=' * 60}")
-    print("  Merge complete.")
-    print(f"  Shards merged : {len(shard_paths)}")
-    print(f"  Total runs    : {merged.height}")
-    print(f"  Parquet       : {parquet_path}")
-    print(f"{'=' * 60}\n")
-
-    if delete_shards:
-        for p in shard_paths:
-            os.remove(p)
-
-    return merged

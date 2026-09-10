@@ -131,7 +131,7 @@ class FVQE(VariationalAlgorithm):
 
         pbar = tqdm(total=max_eval, desc="  Optimising", disable=show_silent)
 
-        optimal_params, histories = self._optimize(
+        final_params, histories = self._optimize(
             optimizer,
             theta,
             max_eval,
@@ -147,23 +147,23 @@ class FVQE(VariationalAlgorithm):
         )
         pbar.close()
 
-        final = self.evaluate(optimal_params)
-        best_bitstring = min(
+        final = self.evaluate(final_params)
+        final_best_bitstring = min(
             final.counts, key=lambda b: self.problem.cost(self.problem.decode(b))
         )
-        best_cost = self.problem.cost(self.problem.decode(best_bitstring))
+        final_best_cost = self.problem.cost(self.problem.decode(final_best_bitstring))
 
         if not show_silent:
             print(f"\n{'─' * 50}")
-            print(f"  Best: {best_bitstring}  |  Cost: {best_cost:.4f}")
+            print(f"  Best: {final_best_bitstring}  |  Cost: {final_best_cost:.4f}")
             print(f"  Final avg cost: {histories['energy_history'][-1]:.4f}")
             print(f"{'─' * 50}\n")
 
         return OptimizationResult(
-            best_bitstring=best_bitstring,
-            best_cost=best_cost,
-            counts=final.counts,
-            optimal_params=optimal_params,
+            final_best_bitstring=final_best_bitstring,
+            final_best_cost=final_best_cost,
+            final_counts=final.counts,
+            final_params=final_params,
             histories=histories,
         )
 

@@ -8,7 +8,16 @@ import hashlib
 import json as _json
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Any
+
+
+class OutputFormat(str, Enum):
+    """Supported output formats for Benchmark.run()."""
+
+    PARQUET = "parquet"  # full fidelity: nested lists/structs, all dtypes preserved
+    CSV = "csv"  # flat only: nested columns get JSON-stringified (see io.py)
+    JSON = "json"  # one JSON array of records, full fidelity
 
 
 @dataclass
@@ -16,30 +25,30 @@ class MetricsConfig:
     """
     Controls which metrics are collected and stored per run.
 
-    Metrics that cannot be recomputed later must be collected at run time.
-    Everything computable from stored data is handled by the Stats module.
+    Only raw, non-recomputable metrics live here. Anything derivable from
+    stored data (ratios, success rates, aggregations...) is the caller's
+    responsibility once they have the output DataFrame — this lib does not
+    compute or store derived statistics.
 
     Args:
-        best_cost:             always collected, cannot be disabled.
-        time_to_solution:      wall time of the run.
         n_circuit_executions:  number of times the runner was called.
         energy_history:        objective value per iteration (variational)
                                or best cost per improvement (Grover).
         best_cost_history:     best cost found so far at each iteration.
-        optimal_params:        final theta array (variational only).
+        counts_history:        measurement counts per iteration. Large.
+        final_params:          final theta array (variational only).
         counts:                full measurement counts dict. Large — off by default.
-        optimal_cost:          ILP ground truth. Required for ratio metrics in stats.
+        optimal_cost:          ILP/exact ground truth, stored raw for the caller
+                               to compute ratios/gaps with later.
     """
 
-    best_cost: bool = True  # always on, kept for explicitness
-    time_to_solution: bool = True
-    n_circuit_executions: bool = True
+    num_circuit_executions: bool = True
     energy_history: bool = True
     best_cost_history: bool = True
     counts_history: bool = False
-    optimal_params: bool = False  # large, off by default
-    counts: bool = False  # very large, off by default
-    optimal_cost: bool = True  # needed for ratio metrics in stats
+    final_params: bool = False
+    final_counts: bool = False
+    optimal_cost: bool = True
 
 
 @dataclass
@@ -53,16 +62,16 @@ class AlgorithmConfig:
         init_kwargs: keyword arguments passed to cls.__init__() after problem and runner.
         run_kwargs:  keyword arguments passed to algorithm.run().
         runner:      runner instance for this algorithm. If None, uses Benchmark default.
+        problem_wrapper: callable(raw_instance) -> QuantumOptimizationProblem.
+                        If None, uses the benchmark's problem instance directly.
     """
 
     cls: Any
     name: str = ""
     init_kwargs: dict = field(default_factory=dict)
     run_kwargs: dict = field(default_factory=dict)
-    runner: Any = None  # optional per-algorithm runner override
+    runner: Any = None
     problem_wrapper: Callable | None = None
-    # callable(raw_instance) -> QuantumOptimizationProblem
-    # if None, uses the benchmark's problem directly
 
     def __post_init__(self):
         if not self.name:

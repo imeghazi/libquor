@@ -25,9 +25,12 @@ Example:
             ...
 """
 
+import itertools
+import uuid
 from abc import ABC, abstractmethod
+from typing import Any
+
 from quantum_or_lib.core.circuit import QCircuit
-from typing import Any, Dict
 
 
 class QuantumOptimizationProblem(ABC):
@@ -39,24 +42,41 @@ class QuantumOptimizationProblem(ABC):
     Algorithm-specific methods are defined in mixins.
     """
 
-    def __init__(self, name: str):
+    _id_counter = itertools.count()
+
+    def __init__(self, name: str, instance_id: str | None = None):
         """
         Args:
             name:    human-readable name of the problem instance.
         """
         self.name = name
+        self._instance_id = instance_id or f"{name}-{uuid.uuid4().hex[:8]}"
+
+    @property
+    def instance_id(self) -> str:
+        """
+        Stable string identifier for this instance.
+
+        Benchmark uses this to group runs, cache ILP ground truth once per
+        instance, and name shards. Defaults to a random id if none was set
+        at construction — override via generate_instance()/from_file() to
+        get reproducible ids (e.g. derived from a seed or filename) instead.
+        """
+        return self._instance_id
+
+    @instance_id.setter
+    def instance_id(self, value: str):
+        self._instance_id = value
 
     @property
     @abstractmethod
     def num_decision_qubits(self) -> int:
         """Qubits representing the solution — the Grover diffuser acts on these only."""
-        pass
 
     @property
     @abstractmethod
     def num_decision_variables(self) -> int:
         """Value representing the size of the instance - (e.g number of cities for TPS,...)"""
-        pass
 
     @property
     @abstractmethod
@@ -67,7 +87,6 @@ class QuantumOptimizationProblem(ABC):
         Returns:
             Number of qubits as a positive integer.
         """
-        pass
 
     @abstractmethod
     def get_ancillas(self) -> list:
@@ -81,10 +100,9 @@ class QuantumOptimizationProblem(ABC):
         Returns:
             List of qubit indices.
         """
-        pass
 
     @abstractmethod
-    def solve_exactly(self) -> Dict[str, Any]:
+    def solve_exactly(self) -> dict[str, Any]:
         """
         Solves the problem using the most efficient exact classical algorithm
         available for this specific problem (e.g., Held-Karp for TSP).
@@ -95,7 +113,6 @@ class QuantumOptimizationProblem(ABC):
             A dictionary containing the exact solution, the optimal cost,
             and execution metrics.
         """
-        pass
 
     def format_solution(self, decoded) -> str:
         """
@@ -117,7 +134,6 @@ class QuantumOptimizationProblem(ABC):
         Args:
             solution (str): _description_
         """
-        pass
 
     @abstractmethod
     def cost(self, solution) -> float:
@@ -126,7 +142,6 @@ class QuantumOptimizationProblem(ABC):
         The solution type depends on the problem — tour list for TSP,
         node set for vertex cover, etc.
         """
-        pass
 
     @abstractmethod
     def decode(self, bitstring: str):
@@ -134,7 +149,6 @@ class QuantumOptimizationProblem(ABC):
         Decodes a measurement bitstring into a solution object.
         May depend on the encoding strategy.
         """
-        pass
 
     @abstractmethod
     def is_feasible(self, bitstring: str, threshold) -> bool:
@@ -150,7 +164,6 @@ class QuantumOptimizationProblem(ABC):
             True iff the solution doesn't violate any constraint and its cost is
             < threshold.
         """
-        pass
 
     def get_state_preparation(self) -> QCircuit:
         """
