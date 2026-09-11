@@ -173,7 +173,7 @@ class Benchmark:
         self.include_ilp = include_ilp
         self.ilp_solver = ilp_solver
         self.metrics = metrics or MetricsConfig()
-        self.output_dir = output_dir
+        self.output_dir = output_dir + f"{run_tag}"
         self.output_format = output_format
         self.output_level = output_level
         self.experiment_name = experiment_name
