@@ -21,6 +21,7 @@ def sweep(
     cls: Any,
     axes: dict[str, dict[str, Any]],
     problem_wrapper_factory: Callable[..., Callable] | None = None,
+    base_init_kwargs: dict | None = None,
     base_run_kwargs: dict | None = None,
     name_template: str | None = None,
 ) -> list[AlgorithmConfig]:
@@ -36,7 +37,8 @@ def sweep(
         problem_wrapper_factory: callable(**axis_values) -> problem_wrapper.
               Only receives the axis values whose names match its own
               parameter names; remaining axis values go to run_kwargs.
-        base_run_kwargs: kwargs shared by every generated config.
+        base_init_kwargs: kwargs shared by every generated config at init time.
+        base_run_kwargs: kwargs shared by every generated config at run time.
         name_template: format string for the config name, e.g.
               "FVQE-{encoding}-{ansatz}". Defaults to "{cls}-" followed by
               the axis value names joined with "-".
@@ -66,6 +68,7 @@ def sweep(
             else f"{cls.__name__}-" + "-".join(axis_value_labels.values())
         )
 
+        init_kwargs = dict(base_init_kwargs or {})
         run_kwargs = dict(base_run_kwargs or {})
         wrapper = None
 
@@ -86,6 +89,7 @@ def sweep(
                 cls=cls,
                 name=name,
                 problem_wrapper=wrapper,
+                init_kwargs=init_kwargs,
                 run_kwargs=run_kwargs,
             )
         )
