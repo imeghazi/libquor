@@ -291,17 +291,28 @@ class Benchmark:
             unit="run",
             bar_format="{l_bar}{bar}| {n}/{total} runs [{elapsed}<{remaining}]",
         )
+        n_failed = 0
         for item in run_bar:
-            record = self._run_once(
-                item=item,
-                optimal_cost=optimal_costs.get(item.instance_id),
-                show_debug=self.output_level == OutputLevel.DEBUG,
-            )
+            try:
+                record = self._run_once(
+                    item=item,
+                    optimal_cost=optimal_costs.get(item.instance_id),
+                    show_debug=self.output_level == OutputLevel.DEBUG,
+                )
+            except Exception as e:
+                n_failed += 1
+                tqdm.write(
+                    f"  Warning: run failed - {item.algo_config.name} | "
+                    f"instance={item.instance_id} | run={item.run_index} | "
+                    f"{type(e).__name__}: {e}. Recording as failed, continuing."
+                )
+                record = self._build_failure_record(item, e)
 
             self._all_records.append(record)
             io.append_jsonl(record, self._jsonl_path)
-            run_bar.set_postfix(best=f"{record['final_best_cost']:.4f}")
-
+            run_bar.set_postfix(
+                best=f"{record['final_best_cost']:.4f}", failed=n_failed
+            )
             if self.output_level != OutputLevel.COMPACT:
                 tqdm.write(
                     f"    {item.algo_config.name} | instance={item.instance_id} | "
@@ -316,7 +327,7 @@ class Benchmark:
         if os.path.exists(self._jsonl_path):
             os.remove(self._jsonl_path)
 
-        self._print_run_footer(df)
+        self._print_run_footer(df, n_failed)
 
         return df
 
@@ -443,6 +454,56 @@ class Benchmark:
             extra=result.extra if getattr(result, "extra", None) else None,
         )
 
+    def _build_failure_record(self, item: WorkItem, error: Exception) -> dict:
+        """
+        Builds a placeholder record for a run that raised, so a failed run
+        still occupies a row in the output (matching len(items)) instead of
+        being silently dropped.
+
+        `final_best_cost` is NaN rather than None/0.0 so a careless mean()
+        over the column loudly propagates NaN instead of quietly treating
+        a failure as a cost of 0. `extra.error` carries the exception type
+        and message for downstream filtering (`extra` is Utf8-JSON per
+        _record.SCHEMA, so this stays a string like every other extra
+        payload). Fields that require having actually run the algorithm
+        (num_qubits, histories, final_params, final_counts, circuit
+        executions...) are left null since they were never produced.
+
+        Args:
+            item:  the work item that failed.
+            error: the exception raised by _run_once.
+
+        Returns:
+            Run record dict matching the schema in _record.py, with
+            final_best_cost=NaN and extra={"error": "..."}.
+        """
+        algo_config = item.algo_config
+        self._run_id += 1
+        global_run_id = f"{item.instance_id}-{algo_config.config_id}-{self._run_id}"
+
+        return build_record(
+            run_id=global_run_id,
+            config_id=algo_config.config_id,
+            algorithm=algo_config.name,
+            runner=(algo_config.runner or self.runner).__class__.__name__,
+            problem_name=getattr(item.instance, "name", item.instance_id),
+            problem_size=getattr(item.instance, "num_decision_variables", 0) or 0,
+            num_qubits=0,
+            num_shots=algo_config.run_kwargs.get("num_shots", 0) or 0,
+            instance_id=item.instance_id,
+            run_index=item.run_index,
+            final_best_cost=float("nan"),
+            final_best_bitstring="",
+            time_to_solution=0.0,
+            num_max_eval=algo_config.run_kwargs.get("max_eval", None),
+            num_circuit_executions=None,
+            optimal_cost=None,
+            histories=None,
+            final_params=None,
+            final_counts=None,
+            extra={"error": f"{type(error).__name__}: {error}"},
+        )
+
     def _filter_histories(self, histories: dict) -> dict | None:
         """
         Keeps only the history keys enabled by MetricsConfig, plus
@@ -516,10 +577,12 @@ class Benchmark:
         print(f"  Output       : {self._output_path}")
         print(f"{'=' * 60}\n")
 
-    def _print_run_footer(self, df: pl.DataFrame):
-        """Prints the post-run summary of output files and record count."""
+    def _print_run_footer(self, df: pl.DataFrame, n_failed: int = 0):
+        """Prints the post-run summary of output files, record count, and failures."""
         print(f"\n{'=' * 60}")
         print("  Benchmark complete.")
         print(f"  Total runs : {len(self._all_records)}")
+        if n_failed:
+            print(f"  Failed runs: {n_failed}  (see 'extra' column for error details)")
         print(f"  Output     : {self._output_path}")
         print(f"{'=' * 60}\n")

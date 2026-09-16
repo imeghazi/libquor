@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-ilp = ["pulp>=2.0"]
+ilp = ["pyomo", "highspy"]
 qiskit = [
     "qiskit",
     "qiskit-aer",

@@ -1,6 +1,7 @@
 # quantum_or_lib/classical_solvers/_base.py
 
 from abc import ABC, abstractmethod
+
 from quantum_or_lib.core.output import OutputLevel
 
 
@@ -20,4 +21,3 @@ class BaseILPSolver(ABC):
                 'variables': dict mapping variable name to value.
                 'solve_time': float — wall time in seconds.
         """
-        pass

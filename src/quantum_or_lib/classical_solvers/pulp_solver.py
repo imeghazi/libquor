@@ -26,9 +26,8 @@ class PuLPSolver(BaseILPSolver):
         )
 
         print("\n[PuLP — CBC solver]")
-        if show_verbose:
-            if self._time_limit:
-                print(f"Time limit: {self._time_limit}s")
+        if show_verbose and self._time_limit:
+            print(f"Time limit: {self._time_limit}s")
 
         start = time.time()
         model.solve(solver)

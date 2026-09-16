@@ -45,7 +45,7 @@ class AerRunner(BaseRunner):
     def __init__(
         self,
         use_shots_for_expval: bool = False,
-        seed: int = None,
+        seed: int | None = None,
         **kwargs,
     ):
         try:
@@ -61,6 +61,9 @@ class AerRunner(BaseRunner):
         self.seed = seed
         self.backend = self._init_backend()
 
+        if "method" in kwargs and kwargs["method"] == "matrix_product_state":
+            self.backend.set_max_qubits(63)
+
     def _init_backend(self):
         """
         Instantiate and return the AerSimulator backend.
@@ -72,7 +75,6 @@ class AerRunner(BaseRunner):
 
         max_threads = self.args.get("max_parallel_threads", 0)
         max_mem = self.args.get("max_memory_mb", 0)
-
         print("Backend: AerRunner")
         print("==================================")
         print("AerRunner initialization")
@@ -112,6 +114,9 @@ class AerRunner(BaseRunner):
         from qiskit.circuit import Parameter
 
         flat = self._prepare(circuit)
+
+        if self.backend.name == "aer_simulator_matrix_product_state":
+            self.backend.set_max_qubits(flat.num_qubits)
 
         native_qc = QuantumCircuit(flat.num_qubits, flat.num_clbits)
         param_map = {}
