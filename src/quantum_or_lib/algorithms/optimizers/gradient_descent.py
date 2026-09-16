@@ -63,12 +63,12 @@ class GradientDescent(BaseOptimizer):
                 cost_window.append(result.cost)
                 if len(cost_window) > patience:
                     cost_window.pop(0)
-                if (
-                    i + 1 >= min_iterations
-                    and len(cost_window) == patience
-                    and max(cost_window) - min(cost_window) < tol
-                ):
-                    break
+                if i + 1 >= min_iterations and len(cost_window) == patience:
+                    spread = max(cost_window) - min(cost_window)
+                    scale = max(abs(c) for c in cost_window)
+                    relative_spread = spread / (scale + 1e-12)
+                    if relative_spread < tol:
+                        break
 
             grad = self.gradient_estimator.estimate(evaluator, theta, key="cost")
             theta = theta - self.lr * grad
