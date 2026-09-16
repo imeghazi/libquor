@@ -541,9 +541,9 @@ class Benchmark:
             Optimal cost as float, or None if ILP fails.
         """
         try:
-            from quantum_or_lib.classical_solvers.pulp_solver import PuLPSolver
+            from quantum_or_lib.classical_solvers.pyomo_solver import PyomoSolver
 
-            solver = self.ilp_solver or PuLPSolver()
+            solver = self.ilp_solver or PyomoSolver()
             result = instance.solve_ilp(
                 solver=solver,
                 output_level=OutputLevel.VERBOSE
