@@ -1,7 +1,8 @@
 import numpy as np
+
+from quantum_or_lib.core.circuit import QCircuit
 from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit
 from quantum_or_lib.runners._hamiltonian import expectation_from_counts
-from quantum_or_lib.core.circuit import QCircuit
 
 
 class NumpyFastRunner(BaseRunner):
@@ -16,7 +17,8 @@ class NumpyFastRunner(BaseRunner):
 
     def compile(self, circuit: QCircuit) -> CompiledCircuit:
         flat = self._prepare(circuit)
-        self._check_qubit_limit(flat, max_qubits=31)
+        if not self._is_product_state(flat):
+            self._check_qubit_limit(flat, max_qubits=31)
         self._check_concrete(flat)
         param_map = {p: p for p in circuit.parameters()}
         return CompiledCircuit(native=flat, param_map=param_map)
@@ -157,7 +159,6 @@ class NumpyFastRunner(BaseRunner):
         This implementation is vectorized with numpy and uses bit-packing to count outcomes
         more efficiently than sampling each shot and building strings in Python loops.
         """
-
         num_qubits = circuit.num_qubits
 
         state = np.zeros((num_qubits, 2), dtype=np.complex128)
@@ -251,18 +252,28 @@ class NumpyFastRunner(BaseRunner):
                 )
 
         probabilities = np.abs(state[:, 1]) ** 2
-        random_samples = np.random.random((shots, num_qubits))
-        bits = (random_samples < probabilities).astype(np.uint8)
-        num_bytes = (num_qubits + 7) // 8
-        packed = np.packbits(bits, axis=1, bitorder="big")
-        padding = num_bytes * 8 - num_qubits
-        packed_outcomes = [
-            int.from_bytes(row.tobytes(), byteorder="big") >> padding for row in packed
-        ]
-        outcomes, counts = np.unique(packed_outcomes, return_counts=True)
-        results = {
-            format(out, f"0{num_qubits}b"): int(c) for out, c in zip(outcomes, counts)
-        }
+        bits = (np.random.random((shots, num_qubits)) < probabilities).astype(np.uint64)
+
+        if num_qubits <= 63:
+            weights = 1 << np.arange(num_qubits - 1, -1, -1, dtype=np.uint64)
+            vals = bits @ weights
+            outcomes, counts = np.unique(vals, return_counts=True)
+            results = {
+                format(int(o), f"0{num_qubits}b"): int(c)
+                for o, c in zip(outcomes, counts)
+            }
+        else:
+            num_bytes = (num_qubits + 7) // 8
+            packed = np.packbits(bits.astype(np.uint8), axis=1, bitorder="big")
+            padding = num_bytes * 8 - num_qubits
+            weights = (256 ** np.arange(num_bytes - 1, -1, -1)).astype(object)
+            vals = (packed.astype(object) @ weights) >> padding
+            outcomes, counts = np.unique(vals, return_counts=True)
+            results = {
+                format(int(o), f"0{num_qubits}b"): int(c)
+                for o, c in zip(outcomes, counts)
+            }
+
         return results
 
     def _sample(self, statevector, circuit, shots):
@@ -358,15 +369,6 @@ class NumpyFastRunner(BaseRunner):
         state[idx_0] = state[idx_1]
         state[idx_1] = temp
 
-        return state
-
-    def _apply_cp(self, control, target, theta, state, num_qubits):
-        """Applies Controlled-Phase (CP) gate using in-place scalar multiplication"""
-        slices = [slice(None)] * num_qubits
-        slices[control] = 1
-        slices[target] = 1
-
-        state[tuple(slices)] *= np.exp(1j * theta)
         return state
 
     def _apply_cp(self, control, target, theta, state, num_qubits):

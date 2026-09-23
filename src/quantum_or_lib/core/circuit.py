@@ -23,8 +23,10 @@ Gate set (universal, no backend-specific gates):
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal, Union
+from typing import Literal
+
 from quantum_or_lib.core.parameter import Parameter
+
 # ---------------------------------------------------------------------------
 # IR primitives
 # ---------------------------------------------------------------------------
@@ -52,7 +54,7 @@ class BoxInstruction:
 
     name: str
     qubits: tuple[int, ...]
-    circuit: "QCircuit"
+    circuit: QCircuit
 
 
 @dataclass
@@ -234,8 +236,10 @@ class QCircuit:
         all_qubits = tuple(controls) + (target,)
         if ancillas:
             all_qubits += tuple(ancillas)
-            
-        self._instructions.append(Instruction("mcx", all_qubits, params=(len(controls),)))
+
+        self._instructions.append(
+            Instruction("mcx", all_qubits, params=(len(controls),))
+        )
 
     # ------------------------------------------------------------------
     # Barrier and measure

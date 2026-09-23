@@ -28,12 +28,14 @@ Usage:
 
 import math
 import random
+
 from tqdm import tqdm
+
 from quantum_or_lib.algorithms._base import BaseAlgorithm
 from quantum_or_lib.algorithms._result import OptimizationResult
+from quantum_or_lib.core.circuit import QCircuit
 from quantum_or_lib.core.mixins.qmf import QMFMixin
 from quantum_or_lib.core.output import OutputLevel
-from quantum_or_lib.core.circuit import QCircuit
 
 
 class QMF(BaseAlgorithm):
@@ -68,7 +70,7 @@ class QMF(BaseAlgorithm):
 
     def run(
         self,
-        initial_threshold: float = None,
+        initial_threshold: float | None = None,
         num_shots: int = 1024,
         state_prep=None,
         output_level: OutputLevel = OutputLevel.COMPACT,
@@ -240,7 +242,7 @@ class QMF(BaseAlgorithm):
 
         return qc
 
-    def _apply_diffuser(self, qc, n: int, ancillas: list = None):
+    def _apply_diffuser(self, qc, n: int, ancillas: list | None = None):
         """
         Applies the Grover diffuser (inversion about the mean) in place.
         H·X·MCZ·X·H where MCZ = H·MCX·H on last qubit.
