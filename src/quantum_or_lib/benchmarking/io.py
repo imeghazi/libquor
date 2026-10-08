@@ -24,7 +24,11 @@ import warnings
 
 import polars as pl
 
-from quantum_or_lib.benchmarking._record import NESTED_COLUMNS, SCHEMA
+from quantum_or_lib.benchmarking._record import (
+    INFLUENCE_SCHEMA,
+    NESTED_COLUMNS,
+    RUNS_SCHEMA,
+)
 from quantum_or_lib.benchmarking.config import OutputFormat
 
 
@@ -36,70 +40,39 @@ class CsvFidelityWarning(UserWarning):
 # Canonical output paths
 # ------------------------------------------------------------------
 
+_SCHEMAS = {"runs": RUNS_SCHEMA, "influence": INFLUENCE_SCHEMA}
 
-def build_output_path(
+
+def _get_schema(df_type):
+    try:
+        return _SCHEMAS[df_type]
+    except KeyError:
+        raise ValueError(
+            f"df_type must be one of {list(_SCHEMAS)}, got {df_type!r}"
+        ) from None
+
+
+def build_path(
     output_dir: str,
     uid: str,
     experiment_name: str,
-    fmt: OutputFormat,
-    shard_id: int,
-    n_shards: int,
+    ext: str,
+    *,
+    kind: str = "runs",  # "runs" | "influence"
+    shard_id: int | None = None,  # None -> fichier mergé
+    n_shards: int | None = None,
 ) -> str:
     """
-    Builds the canonical output file path for a benchmark run.
-
-    Format: "{uid}-{experiment_name}-runs-{shard_id}_out_of_{n_shards}.{ext}"
-    (the experiment_name segment is omitted when empty). The shard suffix
-    is always present, including for a single unsharded run
-    (shard_id=0, n_shards=1 -> "..._out_of_1"), so every output file
-    follows one consistent, greppable naming scheme.
-
-    Args:
-        output_dir:      directory to write into.
-        uid:              run identifier, caller-provided (e.g. a SLURM job
-                          id or a timestamp) — never generated here.
-        experiment_name:  experiment name, included when non-empty.
-        fmt:              output format, determines the file extension.
-        shard_id:         this shard's index, in [0, n_shards).
-        n_shards:         total number of shards (1 for an unsharded run).
-
-    Returns:
-        Full output file path.
+    {uid}-{experiment_name}-{kind}-{shard}_of_{n}.{ext}   (shard)
+    {uid}-{experiment_name}-{kind}-merged.{ext}           (merge)
     """
-    parts = [uid]
-    if experiment_name:
-        parts.append(experiment_name)
-    parts.append("runs")
-    parts.append(f"{shard_id + 1}_out_of_{n_shards}")
-    filename = "-".join(parts) + f".{fmt.value}"
-    return os.path.join(output_dir, filename)
-
-
-def build_jsonl_backup_path(
-    output_dir: str,
-    uid: str,
-    experiment_name: str,
-    shard_id: int,
-    n_shards: int,
-) -> str:
-    """Same naming scheme as build_output_path, always with a .jsonl extension."""
-    parts = [uid]
-    if experiment_name:
-        parts.append(experiment_name)
-    parts.append("runs")
-    parts.append(f"{shard_id}_out_of_{n_shards}")
-    return os.path.join(output_dir, "-".join(parts) + ".jsonl")
-
-
-def build_merged_path(
-    output_dir: str, uid: str, experiment_name: str, fmt: OutputFormat
-) -> str:
-    """Canonical path for the merged output of merge_shards() — no shard suffix."""
-    parts = [uid]
-    if experiment_name:
-        parts.append(experiment_name)
-    parts.append("runs_merged")
-    return os.path.join(output_dir, "-".join(parts) + f".{fmt.value}")
+    if shard_id is None:
+        tail = "merged"
+    else:
+        width = len(str(n_shards))
+        tail = f"{shard_id + 1:0{width}d}_of_{n_shards}"
+    parts = [uid, experiment_name, kind, tail]
+    return os.path.join(output_dir, "-".join(p for p in parts if p) + f".{ext}")
 
 
 # ------------------------------------------------------------------
@@ -107,41 +80,26 @@ def build_merged_path(
 # ------------------------------------------------------------------
 
 
-def write_records(
-    records: list[dict],
-    path: str,
-    fmt: OutputFormat = OutputFormat.PARQUET,
-) -> pl.DataFrame:
-    """
-    Writes a list of run records to disk in the given format and returns
-    the resulting DataFrame.
-
-    Args:
-        records: list of dicts from _record.build_record().
-        path:    output file path (should match `fmt`'s extension — see
-                 build_output_path).
-        fmt:     OutputFormat.PARQUET, .CSV, or .JSON.
-
-    Returns:
-        Polars DataFrame of the records, in full (unflattened) form
-        regardless of what was written to disk — i.e. even after a CSV
-        write, the returned DataFrame still has nested columns as
-        list/struct, only the file on disk is flattened.
-    """
+def write_records(records, path, df_type, fmt=OutputFormat.PARQUET):
+    schema = _get_schema(df_type)
     df = (
-        pl.DataFrame(records, schema=SCHEMA) if records else pl.DataFrame(schema=SCHEMA)
+        pl.DataFrame(records, schema=schema) if records else pl.DataFrame(schema=schema)
     )
+    write_frame(df, path, fmt)
+    return df
 
+
+def write_frame(df: pl.DataFrame, path: str, fmt: OutputFormat) -> None:
+    tmp = path + ".tmp"
     if fmt == OutputFormat.PARQUET:
-        df.write_parquet(path)
-    elif fmt == OutputFormat.JSON:
-        _write_json(records, path)
+        df.write_parquet(tmp)
     elif fmt == OutputFormat.CSV:
-        _write_csv(df, path)
+        _write_csv(df, tmp)
+    elif fmt == OutputFormat.JSON:
+        df.write_json(tmp)  # ou write_ndjson, à aligner avec load_records
     else:
         raise ValueError(f"Unsupported output format: {fmt}")
-
-    return df
+    os.replace(tmp, path)
 
 
 def _write_json(records: list[dict], path: str):
@@ -230,7 +188,31 @@ def recover_from_jsonl(path: str) -> list[dict]:
 # ------------------------------------------------------------------
 
 
-def load_records(path: str, fmt: OutputFormat | None = None) -> pl.DataFrame:
+def read_merged(
+    output_dir, uid, experiment_name, kind, fmt=OutputFormat.PARQUET
+) -> pl.DataFrame:
+    path = build_path(output_dir, uid, experiment_name, fmt.value, kind=kind)
+    return load_records(path, kind, fmt=fmt)
+
+
+def read_shard(
+    output_dir, uid, experiment_name, kind, shard_id, n_shards, fmt=OutputFormat.PARQUET
+) -> pl.DataFrame:
+    path = build_path(
+        output_dir,
+        uid,
+        experiment_name,
+        fmt.value,
+        kind=kind,
+        shard_id=shard_id,
+        n_shards=n_shards,
+    )
+    return load_records(path, kind, fmt=fmt)
+
+
+def load_records(
+    path: str, df_type: str, fmt: OutputFormat | None = None
+) -> pl.DataFrame:
     """
     Loads run records from disk into a DataFrame.
 
@@ -246,6 +228,12 @@ def load_records(path: str, fmt: OutputFormat | None = None) -> pl.DataFrame:
         and this function does not silently re-parse them.
     """
     fmt = fmt or _infer_format(path)
+    if df_type == "runs":
+        SCHEMA = RUNS_SCHEMA
+    elif df_type == "influence":
+        SCHEMA = INFLUENCE_SCHEMA
+    else:
+        raise ValueError("Not Implemented.")
 
     if fmt == OutputFormat.PARQUET:
         return pl.read_parquet(path)
@@ -283,6 +271,7 @@ def merge_shards(
     uid: str,
     experiment_name: str,
     n_shards: int,
+    df_type: str,
     fmt: OutputFormat = OutputFormat.PARQUET,
     delete_shards: bool = False,
 ) -> pl.DataFrame:
@@ -315,7 +304,15 @@ def merge_shards(
     shard_paths = []
     missing = []
     for shard_id in range(n_shards):
-        p = build_output_path(output_dir, uid, experiment_name, fmt, shard_id, n_shards)
+        p = build_path(
+            output_dir,
+            uid,
+            experiment_name,
+            fmt.value,
+            kind=df_type,
+            shard_id=shard_id,
+            n_shards=n_shards,
+        )
         if os.path.exists(p):
             shard_paths.append(p)
         else:
@@ -327,7 +324,7 @@ def merge_shards(
             f"experiment={experiment_name!r} in {output_dir}: {missing}"
         )
 
-    dfs = [load_records(p, fmt=fmt) for p in shard_paths]
+    dfs = [load_records(p, df_type, fmt=fmt) for p in shard_paths]
     merged = pl.concat(dfs, how="diagonal_relaxed")
 
     # Dedup safety net: in case a shard was re-run and files were not cleaned up.
@@ -340,8 +337,8 @@ def merge_shards(
                 f"run_id(s) during merge."
             )
 
-    merged_path = build_merged_path(output_dir, uid, experiment_name, fmt)
-    write_records(merged.to_dicts(), merged_path, fmt=fmt)
+    merged_path = build_path(output_dir, uid, experiment_name, fmt.value, kind=df_type)
+    write_frame(merged, merged_path, fmt)
 
     print(f"\n{'=' * 60}")
     print("  Merge complete.")

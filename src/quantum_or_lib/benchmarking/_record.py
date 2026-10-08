@@ -20,7 +20,7 @@ import polars as pl
 # when flattening for CSV.
 # ---------------------------------------------------------------------------
 
-SCHEMA = {
+RUNS_SCHEMA = {
     # Identity
     "run_id": pl.Utf8,
     "config_id": pl.Utf8,
@@ -54,6 +54,18 @@ SCHEMA = {
         }
     ),
     "extra": pl.Utf8,  # JSON string — algorithm-specific auxiliary data
+}
+
+INFLUENCE_SCHEMA = {
+    "instance_id": pl.Utf8,
+    "n_cities": pl.UInt32,
+    "encoding": pl.Utf8,
+    "total_influence_exact": pl.Float64,
+    "local_influence_exact": pl.Float64,
+    "spectral_weights": pl.Float64,
+    "total_influence_estimated": pl.Float64,
+    "estimate_half_width": pl.Float64,
+    "local_influence_estimated": pl.Float64,
 }
 
 # Columns that are truly nested (list/struct) in SCHEMA and therefore need
@@ -139,5 +151,5 @@ def records_to_dataframe(records: list[dict]) -> pl.DataFrame:
         Empty (but correctly typed) DataFrame if records is empty.
     """
     if not records:
-        return pl.DataFrame(schema=SCHEMA)
-    return pl.DataFrame(records, schema=SCHEMA)
+        return pl.DataFrame(schema=RUNS_SCHEMA)
+    return pl.DataFrame(records, schema=RUNS_SCHEMA)

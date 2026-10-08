@@ -269,16 +269,23 @@ class Benchmark:
 
         items = work_items if work_items is not None else self.all_work_items()
 
-        self._output_path = io.build_output_path(
+        self._output_path = io.build_path(
             self.output_dir,
             self.run_tag,
             self.experiment_name,
             self.output_format,
-            shard_id,
-            n_shards,
+            kind="runs",
+            shard_id=shard_id,
+            n_shards=n_shards,
         )
-        self._jsonl_path = io.build_jsonl_backup_path(
-            self.output_dir, self.run_tag, self.experiment_name, shard_id, n_shards
+        self._jsonl_path = io.build_path(
+            self.output_dir,
+            self.run_tag,
+            self.experiment_name,
+            "jsonl",
+            kind="runs",
+            shard_id=shard_id,
+            n_shards=n_shards,
         )
 
         optimal_costs = self._resolve_optimal_costs(items)
