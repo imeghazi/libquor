@@ -21,6 +21,7 @@ badly.
 import json
 import os
 import warnings
+from pathlib import Path
 
 import polars as pl
 
@@ -181,6 +182,15 @@ def recover_from_jsonl(path: str) -> list[dict]:
             except json.JSONDecodeError:
                 break  # truncated trailing line from a mid-write crash
     return records
+
+
+def jsonl_to_parquet(input_path, output_path=None):
+    input_path = Path(input_path)
+    output_path = (
+        Path(output_path) if output_path else input_path.with_suffix(".parquet")
+    )
+    records = recover_from_jsonl(input_path)
+    pl.from_dicts(records, infer_schema_length=None).write_parquet(output_path)
 
 
 # ------------------------------------------------------------------
