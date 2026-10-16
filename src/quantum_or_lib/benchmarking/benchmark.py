@@ -328,7 +328,7 @@ class Benchmark:
                 )
 
         df = io.write_records(
-            self._all_records, self._output_path, fmt=self.output_format
+            self._all_records, self._output_path, df_type="runs", fmt=self.output_format
         )
 
         if os.path.exists(self._jsonl_path):
