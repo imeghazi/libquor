@@ -19,13 +19,12 @@ Public API:
     encode_2d_matrix(matrix, n_index, n_value)  standalone matrix encoding circuit
 """
 
+from quantum_or_lib.arithmetic._validation import (
+    check_ancillas_for_mcx,
+    check_non_empty,
+)
 from quantum_or_lib.core.circuit import QCircuit
 from quantum_or_lib.utils.bits import bitfield, complement
-from quantum_or_lib.arithmetic._validation import (
-    check_non_empty,
-    check_ancillas_for_mcx,
-)
-
 
 # ---------------------------------------------------------------------------
 # Internal helper

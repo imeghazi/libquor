@@ -1,5 +1,10 @@
+"""
+quantum_or_lib/algorithms/optimizers/f_natural_gradient.py
+
+Filtered natural-gradient optimizer used by FVQE (Amaro et al., 2022).
+"""
+
 import math
-import numpy as np
 from ._base import BaseOptimizer
 
 
@@ -23,7 +28,14 @@ class FilteredNaturalGradient(BaseOptimizer):
         self.gradient_estimator = gradient_estimator
 
     def optimize(
-        self, evaluator, theta0, num_iterations, counts_history, callback=None
+        self,
+        evaluator,
+        theta0,
+        num_iterations,
+        callback=None,
+        tol: float = None,
+        patience: int = 10,
+        min_iterations: int = 0,
     ):
         """
         Runs the FVQE natural gradient update loop.
@@ -32,23 +44,43 @@ class FilteredNaturalGradient(BaseOptimizer):
             evaluator:      callable(theta) -> EvalResult, with
                             extra["filtered_F"] populated.
             theta0:         initial parameter array.
-            num_iterations: number of update steps.
+            num_iterations: max number of update steps.
             callback:       optional callable(theta, result) invoked once
                              per step, before the update.
+            tol:            plateau-detection threshold on `result.cost`.
+                            If set, the loop stops early once the cost has
+                            varied by less than `tol` (max - min) over the
+                            last `patience` steps. None (default) disables
+                            early stopping.
+            patience:       size of the sliding window, in steps, used for
+                            plateau detection. Ignored if `tol` is None.
+            min_iterations: minimum number of steps to run before early
+                            stopping is allowed to trigger. Ignored if `tol`
+                            is None.
 
         Returns:
-            Optimized parameter array.
+            Tuple of (optimized parameter array, updated counts_history).
         """
         theta = theta0.copy()
-        for _ in range(num_iterations):
+        cost_window = []
+        for i in range(num_iterations):
             result = evaluator(theta)
             if callback:
                 callback(theta, result)
 
+            if tol is not None:
+                cost_window.append(result.cost)
+                if len(cost_window) > patience:
+                    cost_window.pop(0)
+                if i + 1 >= min_iterations and len(cost_window) == patience:
+                    spread = max(cost_window) - min(cost_window)
+                    scale = max(abs(c) for c in cost_window)
+                    relative_spread = spread / (scale + 1e-12)
+                    if relative_spread < tol:
+                        break
+
             filtered_F = result.extra["filtered_F"]
             denom = 4 * math.sqrt(filtered_F**2)
-            if denom == 0:
-                continue
 
             lr = denom / filtered_F
             grad = (
@@ -57,8 +89,7 @@ class FilteredNaturalGradient(BaseOptimizer):
             )
             theta = theta - lr * grad
 
-            counts_history.append(result.counts)
-        return theta, counts_history
+        return theta
 
     def config_repr(self) -> str:
         """Returns a string encoding the gradient estimator config."""

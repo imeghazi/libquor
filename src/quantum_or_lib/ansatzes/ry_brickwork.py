@@ -1,5 +1,5 @@
 """
-quantum_or_lib/ansatz/ry_brickwork.py
+quantum_or_lib/ansatzes/ry_brickwork.py
 
 RY Brickwork Ansatz — a layered circuit of RY rotations
 and brickwork CX entanglement, generic across problems and hardware.

@@ -8,7 +8,7 @@ Reference: Peruzzo et al. (2014) — "A variational eigenvalue solver on a photo
 Usage:
 
     from quantum_or_lib.algorithms.vqe import VQE
-    from quantum_or_lib.ansatz.ry_brickwork import ry_brickwork_ansatz
+    from quantum_or_lib.ansatzes.ry_brickwork import ry_brickwork_ansatz
     from quantum_or_lib.core.output import OutputLevel
     from scipy.optimize import minimize
 
@@ -23,15 +23,16 @@ Usage:
 
 import numpy as np
 from tqdm import tqdm
-from quantum_or_lib.algorithms._base import BaseAlgorithm
-from quantum_or_lib.algorithms._result import OptimizationResult, EvalResult
+
+from quantum_or_lib.algorithms._base import VariationalAlgorithm
+from quantum_or_lib.algorithms._result import EvalResult, OptimizationResult
+from quantum_or_lib.algorithms.optimizers.scipy_optimizer import ScipyOptimizer
+from quantum_or_lib.core.circuit import QCircuit
 from quantum_or_lib.core.mixins.vqe import VQEMixin
 from quantum_or_lib.core.output import OutputLevel
-from quantum_or_lib.core.circuit import QCircuit
-from quantum_or_lib.algorithms.optimizers.scipy_optimizer import ScipyOptimizer
 
 
-class VQE(BaseAlgorithm):
+class VQE(VariationalAlgorithm):
     """
     VQE with injectable ansatz and classical optimizer.
 
@@ -45,7 +46,7 @@ class VQE(BaseAlgorithm):
             problem:   QuantumOptimizationProblem implementing VQEMixin.
             runner:    runner providing execute() and expectation_value().
             ansatz:    callable(qc, theta, num_qubits, p) -> None.
-            optimizer: callable(objective_fn, initial_params, maxiter=None) -> result.
+            optimizer: BaseOptimizer instance. Defaults to ScipyOptimizer(method="COBYLA").
 
         Raises:
             TypeError: if problem does not implement VQEMixin.
@@ -59,15 +60,36 @@ class VQE(BaseAlgorithm):
         self.ansatz = ansatz
         self.optimizer = optimizer or ScipyOptimizer(method="COBYLA")
 
+        # Run-scoped state, set by run() and read by evaluate(). Safe since
+        # runs on a given instance are always sequential.
+        self._state_prep = None
+        self._n = None
+        self._p = None
+        self._hamiltonian = None
+
+    def evaluate(self, theta: np.ndarray) -> EvalResult:
+        """
+        Evaluates the VQE Hamiltonian expectation value at `theta`. No
+        sampling happens mid-optimization, so `best_cost`/`counts` are
+        left unset — only the final call after optimization samples
+        bitstrings.
+        """
+        circuit = self._build_circuit(self._state_prep, theta, self._n, self._p)
+        energy = self.runner.expectation_value(circuit, self._hamiltonian)
+        return EvalResult(cost=float(energy))
+
     def run(
         self,
         p: int = 1,
         num_shots: int = 1024,
         initial_params: np.ndarray = None,
         state_prep=None,
-        max_eval: int = None,
+        max_eval: int | None = None,
         optimizer=None,
         output_level: OutputLevel = OutputLevel.COMPACT,
+        tol: float | None = None,
+        patience: int = 10,
+        min_iterations: int = 0,
     ) -> OptimizationResult:
         """
         Runs VQE optimisation.
@@ -77,96 +99,112 @@ class VQE(BaseAlgorithm):
             num_shots:      number of shots for final sampling.
             initial_params: initial theta, shape (num_qubits * p,).
             state_prep:     optional state preparation callable.
-            max_eval:       budget on the total number of calls. Used for progress bar when set.
+            max_eval:       budget on the total number of optimizer update
+                            steps. Used for progress bar when set.
             optimizer:      BaseOptimizer instance.
                             Defaults to the instance's optimizer.
-            output_level:   OutputLevel.SILENT  — no output (benchmarks).
+            output_level:   OutputLevel.SILENT  — no output (experiments).
                             OutputLevel.COMPACT — progress bar only (default).
                             OutputLevel.VERBOSE — progress bar + per-iteration details.
-                            OutputLevel.DEBUG   — verbose + F values, lr, raw counts.
+                            OutputLevel.DEBUG   — verbose + circuit drawing.
+            tol:            plateau-detection threshold on the energy
+                            expectation value. None (default) disables
+                            early stopping.
+            patience:       size of the sliding window used for plateau
+                            detection. Ignored if `tol` is None.
+            min_iterations: minimum number of steps before early stopping
+                            is allowed to trigger. Ignored if `tol` is None.
 
         Returns:
-            OptimizationResult with best_bitstring, best_cost, counts,
-            energy_history, optimal_params.
+            OptimizationResult with final_best_bitstring, final_best_cost,
+            final_counts, histories, final_params.
 
         Raises:
-            ValueError: if p <= 0, num_shots <= 0, or maxiter <= 0.
+            ValueError: if p <= 0, num_shots <= 0, or max_eval <= 0.
         """
         if p <= 0:
             raise ValueError(f"p must be positive, got {p}.")
         if num_shots <= 0:
             raise ValueError(f"num_shots must be positive, got {num_shots}.")
         if max_eval is not None and max_eval <= 0:
-            raise ValueError(f"maxiter must be positive, got {max_eval}.")
+            raise ValueError(f"max_eval must be positive, got {max_eval}.")
 
         show_silent = output_level == OutputLevel.SILENT
         show_verbose = output_level in (OutputLevel.VERBOSE, OutputLevel.DEBUG)
         show_debug = output_level == OutputLevel.DEBUG
 
         optimizer = optimizer or self.optimizer
-        n = self.problem.num_qubits
+        self._n = self.problem.num_qubits
+        self._p = p
 
-        if state_prep is None:
-            state_prep = self.problem.get_state_preparation
+        self._state_prep = (
+            state_prep if state_prep is not None else self.problem.get_state_preparation
+        )
         if initial_params is None:
             hints = self.problem.get_ansatz_parameters()
             initial_params = hints.get(
-                "initial_params", np.random.uniform(0, 2 * np.pi, n * p)
+                "initial_params", np.random.uniform(0, 2 * np.pi, self._n * p)
             )
 
-        hamiltonian = self.problem.get_hamiltonian()
-        energy_history = []
+        self._hamiltonian = self.problem.get_hamiltonian()
 
-        print(f"\n[VQE — {self.problem.name}]")
+        if not show_silent:
+            print(f"\n[VQE — {self.problem.name}]")
         if show_verbose:
             maxeval_str = str(max_eval) if max_eval is not None else "until convergence"
             print(
-                f"Qubits: {n}  |  Layers: {p}  |  Params: {n * p}  |  Shots: {num_shots}  |  Max calls: {maxeval_str}"
+                f"Qubits: {self._n}  |  Layers: {p}  |  Params: {self._n * p}  "
+                f"|  Shots: {num_shots}  |  Max calls: {maxeval_str}"
             )
 
         if show_debug:
-            circuit = self.build_circuit(state_prep, initial_params, n, p)
+            circuit = self.build_circuit(initial_params, p, self._state_prep)
             circuit.draw(output="mpl", filename="./img/circuit-vqe.png", scale=0.2)
 
-        pbar = tqdm(
-            total=max_eval,
-            desc="  Optimising",
-            disable=False,
-        )
+        pbar = tqdm(total=max_eval, desc="  Optimising", disable=show_silent)
 
-        def evaluate(theta) -> EvalResult:
-            circuit = self._build_circuit(state_prep, theta, n, p)
-            energy = self.runner.expectation_value(circuit, hamiltonian)
-            return EvalResult(cost=float(energy))
-
-        def log_callback(theta, result):
-            energy_history.append(result.cost)
-            pbar.set_postfix(energy=f"{result.cost:.4f}")
-            pbar.update(1)
-
-        optimal_params = optimizer.optimize(
-            evaluate, initial_params, max_eval, callback=log_callback
+        optimal_params, histories = self._optimize(
+            optimizer,
+            initial_params,
+            max_eval,
+            tol,
+            patience,
+            min_iterations,
+            pbar,
+            show_verbose,
+            show_debug,
         )
         pbar.close()
 
-        final = evaluate(optimal_params)
+        # Final sampling with measurements — evaluate() only computes an
+        # expectation value, it never samples bitstrings.
+        final_circuit = self._build_circuit(
+            self._state_prep, optimal_params, self._n, p
+        )
+        decision_qubits = self.problem.num_decision_qubits
+        final_circuit.ensure_clbits(decision_qubits)
+        final_circuit.measure_all(
+            qubits=range(decision_qubits), clbits=range(decision_qubits)
+        )
+        counts = self.runner.execute(final_circuit, shots=num_shots)
+
         best_bitstring = min(
-            final.counts, key=lambda b: self.problem.cost(self.problem.decode(b))
+            counts, key=lambda b: self.problem.cost(self.problem.decode(b))
         )
         best_cost = self.problem.cost(self.problem.decode(best_bitstring))
 
         if not show_silent:
             print(f"\n{'─' * 50}")
             print(f"  Best: {best_bitstring}  |  Energy: {best_cost:.4f}")
-            print(f"  Optimizer calls: {len(energy_history)}")
+            print(f"  Optimizer calls: {len(histories['energy_history'])}")
             print(f"{'─' * 50}\n")
 
         return OptimizationResult(
-            best_bitstring=best_bitstring,
-            best_cost=best_cost,
-            counts=final.counts,
-            energy_history=energy_history,
-            optimal_params=optimal_params,
+            final_best_bitstring=best_bitstring,
+            final_best_cost=best_cost,
+            final_counts=counts,
+            final_params=optimal_params,
+            histories=histories,
         )
 
     def _build_circuit(self, state_prep, theta: np.ndarray, n: int, p: int):
@@ -187,6 +225,17 @@ class VQE(BaseAlgorithm):
         return qc
 
     def build_circuit(self, theta: np.ndarray, p: int, state_prep=None) -> QCircuit:
+        """
+        Public helper: build the VQE circuit for given parameters.
+
+        Args:
+            theta:      parameters passed to the ansatz.
+            p:          number of ansatz layers.
+            state_prep: state preparation callable. Defaults to problem.get_state_preparation.
+
+        Returns:
+            The QCircuit.
+        """
         if state_prep is None:
             state_prep = self.problem.get_state_preparation
         return self._build_circuit(state_prep, theta, self.problem.num_qubits, p)

@@ -6,14 +6,16 @@ build-backend = "hatchling.build"
 name = "quantum-or-lib"
 version = "0.1.0"
 description = "Quantum Operations Research Library"
-requires-python = ">=3.11"
+requires-python = ">=3.13,<3.14"
 dependencies = [
     "numpy",
+    "polars",
+    "pyyaml",
     "tqdm",
 ]
 
 [project.optional-dependencies]
-ilp = ["pulp>=2.0"]
+ilp = ["pyomo", "highspy"]
 qiskit = [
     "qiskit",
     "qiskit-aer",
@@ -26,21 +28,33 @@ pennylane = [
     "PennyLane-Lightning",
 ]
 ibm = [
-    "qiskit",
+    "qiskit>=2",
     "qiskit-ibm-runtime"
 ]
+# qmatchatea requires qiskit<2, while current qiskit-ibm-runtime requires
+# qiskit>=2: install matcha in its own environment (it is not in all-runners).
 matcha = [
-    "qmatchatea", 
-    "qtealeaves", 
-    "qiskit", 
+    "qmatchatea",
+    "qtealeaves",
+    "qiskit>=1,<2",
 ]
-all-runners = ["quantum-or-lib[qiskit,myqlm,pennylane,ibm,matcha]"]
+all-runners = ["quantum-or-lib[qiskit,myqlm,pennylane,ibm]"]
 
 scipy = ["scipy>=1.10"]
 bayesian = ["bayesian-optimization>=1.4"]
 all-optimizers = ["quantum_or_lib[scipy,bayesian]"]
 
 all = ["quantum-or-lib[ilp,all-runners,all-optimizers]"]
+
+[tool.uv]
+conflicts = [
+    [{ extra = "matcha" }, { extra = "ibm" }],
+    [{ extra = "matcha" }, { extra = "all-runners" }],
+    [{ extra = "matcha" }, { extra = "all" }],
+]
+# Its sdist does not build with recent setuptools (missing pkg_resources);
+# the published wheel is fine.
+no-build-package = ["ibm-platform-services"]
 
 
 

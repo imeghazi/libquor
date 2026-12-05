@@ -1,6 +1,14 @@
+"""
+quantum_or_lib/algorithms/optimizers/gradients/_base.py
+
+BaseGradientEstimator — interface every gradient estimator implements.
+"""
+
 from abc import ABC, abstractmethod
+from collections.abc import Callable
+
 import numpy as np
-from typing import Callable
+
 from quantum_or_lib.algorithms._result import EvalResult
 
 

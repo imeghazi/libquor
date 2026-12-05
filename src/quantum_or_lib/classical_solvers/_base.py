@@ -1,10 +1,16 @@
-# quantum_or_lib/classical_solvers/_base.py
+"""
+quantum_or_lib/classical_solvers/_base.py
+
+BaseILPSolver — interface for classical ILP solvers used as ground truth.
+"""
 
 from abc import ABC, abstractmethod
+
 from quantum_or_lib.core.output import OutputLevel
 
 
 class BaseILPSolver(ABC):
+    """Interface for classical ILP solvers used to compute ground-truth optimal costs."""
     @abstractmethod
     def solve(self, model, output_level: OutputLevel = OutputLevel.COMPACT) -> dict:
         """
@@ -20,4 +26,3 @@ class BaseILPSolver(ABC):
                 'variables': dict mapping variable name to value.
                 'solve_time': float — wall time in seconds.
         """
-        pass

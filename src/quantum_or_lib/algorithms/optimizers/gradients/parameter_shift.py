@@ -1,3 +1,9 @@
+"""
+quantum_or_lib/algorithms/optimizers/gradients/parameter_shift.py
+
+Parameter-shift-rule gradient estimator.
+"""
+
 import math
 
 import numpy as np

@@ -1,5 +1,15 @@
-import numpy as np
+"""
+quantum_or_lib/algorithms/optimizers/scipy_optimizer.py
+
+Optimizer backed by scipy.optimize.minimize (COBYLA, Nelder-Mead, ...).
+"""
+
 from ._base import BaseOptimizer
+from quantum_or_lib.utils.optional import require
+
+
+class _EarlyStop(Exception):
+    """Internal signal used to break out of scipy's minimize loop early."""
 
 
 class ScipyOptimizer(BaseOptimizer):
@@ -21,18 +31,22 @@ class ScipyOptimizer(BaseOptimizer):
         Raises:
             ImportError: if scipy is not installed.
         """
-        try:
-            from scipy.optimize import minimize
-        except ImportError as e:
-            raise ImportError(
-                "ScipyOptimizer requires scipy. Install it with: "
-                "pip install quantum_or_lib[scipy]"
-            ) from e
-        self._minimize = minimize
+        self._minimize = require(
+            "scipy.optimize", "scipy", feature="ScipyOptimizer"
+        ).minimize
         self.method = method
         self.scipy_options = scipy_options
 
-    def optimize(self, evaluator, theta0, max_eval, callback=None):
+    def optimize(
+        self,
+        evaluator,
+        theta0,
+        max_eval,
+        callback=None,
+        tol: float | None = None,
+        patience: int = 10,
+        min_iterations: int = 0,
+    ):
         """
         Minimizes EvalResult.cost using scipy.optimize.minimize.
 
@@ -43,26 +57,56 @@ class ScipyOptimizer(BaseOptimizer):
                              `evaluator`.
             callback:       optional callable(theta, result) invoked on
                              every objective evaluation.
+            tol:            plateau-detection threshold on `result.cost`.
+                            If set, optimization stops early once the cost
+                            has varied by less than `tol` (max - min) over
+                            the last `patience` objective evaluations.
+                            None (default) disables early stopping.
+            patience:       size of the sliding window, in evaluations,
+                            used for plateau detection. Ignored if `tol`
+                            is None.
+            min_iterations: minimum number of objective evaluations before
+                            early stopping is allowed to trigger. Ignored
+                            if `tol` is None.
 
         Returns:
             Optimized parameter array.
         """
+        cost_window = []
+        last_theta = {"x": theta0.copy()}
 
         def objective(theta):
+            """Evaluate theta for scipy, report it, and raise _EarlyStop once the cost plateaus."""
             result = evaluator(theta)
+            last_theta["x"] = theta
             if callback:
                 callback(theta, result)
+
+            if tol is not None:
+                cost_window.append(result.cost)
+                if len(cost_window) > patience:
+                    cost_window.pop(0)
+                if (
+                    len(cost_window) == patience
+                    and len(cost_window) + 0 >= min_iterations
+                    and max(cost_window) - min(cost_window) < tol
+                ):
+                    raise _EarlyStop()
+
             return result.cost
 
         fev_key = "maxfev" if self.method in ("Nelder-Mead", "Powell") else "maxiter"
 
-        res = self._minimize(
-            objective,
-            theta0,
-            method=self.method,
-            options={fev_key: max_eval, **self.scipy_options},
-        )
-        return res.x
+        try:
+            res = self._minimize(
+                objective,
+                theta0,
+                method=self.method,
+                options={fev_key: max_eval, **self.scipy_options},
+            )
+            return res.x
+        except _EarlyStop:
+            return last_theta["x"]
 
     def config_repr(self) -> str:
         """Returns a string encoding the scipy method name."""

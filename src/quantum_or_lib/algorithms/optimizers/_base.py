@@ -1,6 +1,14 @@
+"""
+quantum_or_lib/algorithms/optimizers/_base.py
+
+BaseOptimizer — interface every parameter optimizer implements.
+"""
+
 from abc import ABC, abstractmethod
+from collections.abc import Callable
+
 import numpy as np
-from typing import Callable, Optional
+
 from quantum_or_lib.algorithms._result import EvalResult
 
 
@@ -31,22 +39,39 @@ class BaseOptimizer(ABC):
         evaluator: Callable[[np.ndarray], EvalResult],
         theta0: np.ndarray,
         num_iterations: int,
-        callback: Optional[Callable[[np.ndarray, EvalResult], None]] = None,
+        callback: Callable[[np.ndarray, EvalResult], None] | None = None,
+        tol: float | None = None,
+        patience: int = 10,
+        min_iterations: int = 0,
     ) -> np.ndarray:
         """
         Runs the optimization loop and returns the optimized parameters.
 
         Args:
-            evaluator: callable(theta) -> EvalResult. Executes the circuit
-                       for the given parameters and returns the objective
-                       value plus any algorithm-specific extras.
-            theta0:    initial parameter array.
-            max_eval:  hard budget on the total number of calls to
-                       `evaluator` this method may perform, including
-                       any warm-up, probing, or preprocessing calls.
-                       Implementations must not exceed this budget.
-            callback:  optional callable(theta, result) invoked after each
-                       evaluator call, used for logging and progress bars.
+            evaluator:      callable(theta) -> EvalResult. Executes the
+                            circuit for the given parameters and returns the
+                            objective value plus any algorithm-specific
+                            extras.
+            theta0:         initial parameter array.
+            num_iterations: hard upper bound on the number of optimizer
+                            update steps (and therefore evaluator calls,
+                            modulo `num_eval_overhead`). Implementations must
+                            not exceed this budget.
+            callback:       optional callable(theta, result) invoked after
+                            each evaluator call, used for logging and
+                            progress bars.
+            tol:            plateau-detection threshold. If set, the
+                            optimizer stops before `num_iterations` once the
+                            objective (`result.cost`) has varied by less than
+                            `tol` (max - min) over the last `patience`
+                            steps. If None (default), early stopping is
+                            disabled and the loop always runs the full
+                            `num_iterations`.
+            patience:       size of the sliding window, in steps, used for
+                            plateau detection. Ignored if `tol` is None.
+            min_iterations: minimum number of steps to run before early
+                            stopping is allowed to trigger, regardless of
+                            plateau detection. Ignored if `tol` is None.
 
         Returns:
             Optimized parameter array, same shape as theta0.
@@ -54,7 +79,7 @@ class BaseOptimizer(ABC):
 
     def config_repr(self) -> str:
         """
-        Stable string representation used to build the benchmark config_id
+        Stable string representation used to build the experiment config_id
         hash. Override to include hyperparameters that should distinguish
         two runs (e.g. learning rate, method name).
 

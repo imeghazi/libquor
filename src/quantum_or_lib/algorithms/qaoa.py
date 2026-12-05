@@ -24,18 +24,21 @@ Usage:
     result = algorithm.run(p=3, state_prep=warm_start)
 """
 
+from collections.abc import Callable
+
 import numpy as np
 from tqdm import tqdm
-from quantum_or_lib.algorithms._base import BaseAlgorithm
-from quantum_or_lib.algorithms._result import OptimizationResult, EvalResult
+
+from quantum_or_lib.algorithms._base import VariationalAlgorithm
+from quantum_or_lib.algorithms._result import EvalResult, OptimizationResult
+from quantum_or_lib.algorithms.optimizers.scipy_optimizer import ScipyOptimizer
+from quantum_or_lib.core.circuit import QCircuit
 from quantum_or_lib.core.mixins.qaoa import QAOAMixin
 from quantum_or_lib.core.output import OutputLevel
-from quantum_or_lib.core.circuit import QCircuit
 from quantum_or_lib.core.parameter import Parameter
-from quantum_or_lib.algorithms.optimizers.scipy_optimizer import ScipyOptimizer
 
 
-class QAOA(BaseAlgorithm):
+class QAOA(VariationalAlgorithm):
     """
     QAOA with injectable classical optimizer and configurable state preparation.
     """
@@ -58,15 +61,42 @@ class QAOA(BaseAlgorithm):
         super().__init__(problem, runner)
         self.optimizer = optimizer or ScipyOptimizer(method="COBYLA")
 
+        # Run-scoped state, set by run() and read by evaluate(). Safe since
+        # runs on a given instance are always sequential.
+        self._compiled_circuit = None
+        self._p = None
+        self._hamiltonian = None
+
+    def evaluate(self, theta: np.ndarray) -> EvalResult:
+        """
+        Evaluates the QAOA cost expectation value at `theta`. No sampling
+        happens mid-optimization, so `best_cost`/`counts` are left unset —
+        only the final call after optimization samples bitstrings.
+        """
+        energy = self.runner.expectation_value_compiled(
+            self._compiled_circuit, self._param_bindings(theta), self._hamiltonian
+        )
+        return EvalResult(cost=float(energy))
+
+    def _param_bindings(self, theta: np.ndarray) -> dict:
+        """Map a flat theta = [gammas..., betas...] to {'gamma_i': ..., 'beta_i': ...}."""
+        p = self._p
+        return {f"gamma_{i}": float(theta[i]) for i in range(p)} | {
+            f"beta_{i}": float(theta[p + i]) for i in range(p)
+        }
+
     def run(
         self,
         p: int = 1,
         num_shots: int = 1024,
         initial_params: np.ndarray = None,
-        state_prep: callable = None,
-        max_eval: int = None,
+        state_prep: Callable | None = None,
+        max_eval: int | None = None,
         optimizer=None,
         output_level: OutputLevel = OutputLevel.COMPACT,
+        tol: float | None = None,
+        patience: int = 10,
+        min_iterations: int = 0,
     ) -> OptimizationResult:
         """
         Runs QAOA for p layers.
@@ -76,19 +106,27 @@ class QAOA(BaseAlgorithm):
             num_shots:      number of shots for final sampling.
             initial_params: initial gamma and beta, shape (2*p,).
                             Defaults to random uniform in [0, 2π].
-            state_prep:     callable() -> QCircuit.
+            state_prep:     Callable() -> QCircuit.
                             Defaults to problem.get_state_preparation.
-            max_eval:       budget on the total number of calls. Used for progress bar when set.
+            max_eval:       budget on the total number of optimizer update
+                            steps. Used for progress bar when set.
             optimizer:      BaseOptimizer instance.
                             Defaults to the instance's optimizer.
-            output_level:   OutputLevel.SILENT  — no output (benchmarks).
+            output_level:   OutputLevel.SILENT  — no output (experiments).
                             OutputLevel.COMPACT — progress bar only (default).
                             OutputLevel.VERBOSE — progress bar + energy per call.
                             OutputLevel.DEBUG   — verbose + gamma, beta, Hamiltonian.
+            tol:            plateau-detection threshold on the cost
+                            expectation value. None (default) disables
+                            early stopping.
+            patience:       size of the sliding window used for plateau
+                            detection. Ignored if `tol` is None.
+            min_iterations: minimum number of steps before early stopping
+                            is allowed to trigger. Ignored if `tol` is None.
 
         Returns:
-            OptimizationResult with best_bitstring, best_cost, counts,
-            energy_history, optimal_params.
+            OptimizationResult with final_best_bitstring, final_best_cost,
+            final_counts, histories, final_params.
 
         Raises:
             ValueError: if p, num_shots, or max_eval are not positive.
@@ -114,9 +152,9 @@ class QAOA(BaseAlgorithm):
         show_verbose = output_level in (OutputLevel.VERBOSE, OutputLevel.DEBUG)
         show_debug = output_level == OutputLevel.DEBUG
 
-        hamiltonian = self.problem.get_cost_hamiltonian()
+        self._p = p
+        self._hamiltonian = self.problem.get_cost_hamiltonian()
         mixer = self.problem.get_mixer_hamiltonian()
-        energy_history = []
 
         if not show_silent:
             print(f"\n[QAOA — {self.problem.name}]")
@@ -128,7 +166,7 @@ class QAOA(BaseAlgorithm):
                 f"Layers: {p}  |  Params: {2 * p}  |  Shots: {num_shots}  |  Max calls: {num_iter_str}"
             )
         if show_debug:
-            print(f"\n  Hamiltonian terms : {len(hamiltonian)}")
+            print(f"\n  Hamiltonian terms : {len(self._hamiltonian)}")
             print(f"  Mixer terms       : {len(mixer)}")
             print(f"  Qubits            : {self.problem.num_qubits}")
             print(f"  Decision qubits   : {self.problem.num_decision_qubits}")
@@ -137,7 +175,7 @@ class QAOA(BaseAlgorithm):
             )
             print("\n  Hamiltonian (top 10 by |coeff|):")
             for coeff, pauli in sorted(
-                hamiltonian, key=lambda x: abs(x[0]), reverse=True
+                self._hamiltonian, key=lambda x: abs(x[0]), reverse=True
             )[:10]:
                 print(f"    {coeff:+.4f}  {pauli}")
             print("\n  Mixer:")
@@ -146,36 +184,21 @@ class QAOA(BaseAlgorithm):
 
         # Build and compile symbolic circuit once (without measurements for expectation value)
         symbolic_circuit = self._build_circuit(state_prep, p, with_measurements=False)
-        compiled_circuit = self.runner.compile(symbolic_circuit)
+        self._compiled_circuit = self.runner.compile(symbolic_circuit)
 
-        pbar = tqdm(
-            total=max_eval,
-            desc="  Optimising",
-            disable=show_silent,
-        )
+        pbar = tqdm(total=max_eval, desc="  Optimising", disable=show_silent)
 
-        def param_bindings(params: np.ndarray) -> dict:
-            return {f"gamma_{i}": float(params[i]) for i in range(p)} | {
-                f"beta_{i}": float(params[p + i]) for i in range(p)
-            }
-
-        def evaluate(theta) -> EvalResult:
-            energy = self.runner.expectation_value_compiled(
-                compiled_circuit, param_bindings(theta), hamiltonian
-            )
-            return EvalResult(cost=float(energy))
-
-        def log_callback(theta, result):
-            energy_history.append(result.cost)
-            pbar.set_postfix(energy=f"{result.cost:.4f}")
-            if show_verbose:
-                tqdm.write(
-                    f"  [Call {len(energy_history):4d}]  energy={result.cost:.6f}"
-                )
-            pbar.update(1)
-
-        optimal_params = optimizer.optimize(
-            evaluate, initial_params, max_eval, callback=log_callback
+        optimal_params, histories = self._optimize(
+            optimizer,
+            initial_params,
+            max_eval,
+            tol,
+            patience,
+            min_iterations,
+            pbar,
+            show_verbose,
+            show_debug,
+            extra_log=lambda result: tqdm.write(f"    energy={result.cost:.6f}"),
         )
         pbar.close()
 
@@ -183,7 +206,7 @@ class QAOA(BaseAlgorithm):
         final_circuit = self._build_circuit(state_prep, p, with_measurements=True)
         final_compiled = self.runner.compile(final_circuit)
         counts = self.runner.execute_compiled(
-            final_compiled, param_bindings(optimal_params), shots=num_shots
+            final_compiled, self._param_bindings(optimal_params), shots=num_shots
         )
 
         best_bitstring = min(
@@ -194,25 +217,25 @@ class QAOA(BaseAlgorithm):
         if not show_silent:
             print(f"\n{'─' * 50}")
             print(f"  Best: {best_bitstring}  |  Cost: {best_cost:.4f}")
-            print(f"  Optimizer calls: {len(energy_history)}")
+            print(f"  Optimizer calls: {len(histories['energy_history'])}")
             print(f"{'─' * 50}\n")
 
         return OptimizationResult(
-            best_bitstring=best_bitstring,
-            best_cost=best_cost,
-            counts=counts,
-            energy_history=energy_history,
-            optimal_params=optimal_params,
+            final_best_bitstring=best_bitstring,
+            final_best_cost=best_cost,
+            final_counts=counts,
+            final_params=optimal_params,
+            histories=histories,
         )
 
     def _build_circuit(
-        self, state_prep: callable, p: int, with_measurements: bool
+        self, state_prep: Callable, p: int, with_measurements: bool
     ) -> QCircuit:
         """
         Builds a symbolic QAOA circuit.
 
         Args:
-            state_prep:        callable() -> QCircuit.
+            state_prep:        Callable() -> QCircuit.
             p:                 number of QAOA layers.
             with_measurements: if True, appends measurements on decision qubits.
 
@@ -229,12 +252,21 @@ class QAOA(BaseAlgorithm):
 
         if with_measurements:
             n = self.problem.num_decision_qubits
-            for q in range(n):
-                qc.measure(q, q)
+            qc.ensure_clbits(n)
+            qc.measure_all(qubits=range(n), clbits=range(n))
 
         return qc
 
     def _apply_cost_unitary(self, qc: QCircuit, hamiltonian: list, gamma: Parameter):
+        """
+        Append exp(-i gamma H_C) for the Z-only terms of the cost Hamiltonian.
+
+        Args:
+            qc:          circuit modified in place.
+            hamiltonian: list of (coefficient, pauli_string); terms with 1 to 3 Z's
+                         are applied, other terms are ignored.
+            gamma:       cost angle (symbolic or numeric).
+        """
         from quantum_or_lib.primitives.phase import z_i
 
         for coeff, pauli_str in hamiltonian:
@@ -243,6 +275,14 @@ class QAOA(BaseAlgorithm):
                 z_i(qc, coeff, gamma, 1.0, *z_qubits)
 
     def _apply_mixer_unitary(self, qc: QCircuit, mixer: list, beta: Parameter):
+        """
+        Append exp(-i beta H_M) for an X-only mixer: RX(2 * beta * coeff) per X.
+
+        Args:
+            qc:    circuit modified in place.
+            mixer: list of (coefficient, pauli_string).
+            beta:  mixer angle (symbolic or numeric).
+        """
         for coeff, pauli_str in mixer:
             for q in [i for i, p in enumerate(pauli_str) if p == "X"]:
                 qc.rx(beta * (2.0 * coeff), q)
@@ -250,7 +290,7 @@ class QAOA(BaseAlgorithm):
     def build_circuit(
         self,
         p: int,
-        state_prep: callable = None,
+        state_prep: Callable | None = None,
     ) -> QCircuit:
         """
         Public helper: builds a concrete QAOA circuit from a flat params array.

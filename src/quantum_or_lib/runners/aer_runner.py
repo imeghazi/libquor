@@ -13,6 +13,7 @@ from quantum_or_lib.runners._hamiltonian import (
     expectation_from_counts,
 )
 from quantum_or_lib.core.circuit import QCircuit
+from quantum_or_lib.utils.optional import require
 
 
 class AerRunner(BaseRunner):
@@ -45,21 +46,29 @@ class AerRunner(BaseRunner):
     def __init__(
         self,
         use_shots_for_expval: bool = False,
-        seed: int = None,
+        seed: int | None = None,
         **kwargs,
     ):
-        try:
-            from qiskit_aer import AerSimulator
-        except ImportError:
-            raise ImportError(
-                "qiskit-aer is required for AerRunner. "
-                "Install it with: pip install .[qiskit]"
-            )
+        """
+        Args:
+            use_shots_for_expval: estimate expectation values from shots instead
+                                  of the exact statevector.
+            seed:                 simulator seed for reproducible sampling.
+            **kwargs:             forwarded to qiskit_aer.AerSimulator (e.g. method,
+                                  max_parallel_threads, max_memory_mb).
+
+        Raises:
+            ImportError: if qiskit-aer is not installed.
+        """
+        require("qiskit_aer", "qiskit", feature="AerRunner")
 
         self.args = kwargs
         self.use_shots_for_expval = use_shots_for_expval
         self.seed = seed
         self.backend = self._init_backend()
+
+        if "method" in kwargs and kwargs["method"] == "matrix_product_state":
+            self.backend.set_max_qubits(63)
 
     def _init_backend(self):
         """
@@ -72,7 +81,6 @@ class AerRunner(BaseRunner):
 
         max_threads = self.args.get("max_parallel_threads", 0)
         max_mem = self.args.get("max_memory_mb", 0)
-
         print("Backend: AerRunner")
         print("==================================")
         print("AerRunner initialization")
@@ -113,6 +121,9 @@ class AerRunner(BaseRunner):
 
         flat = self._prepare(circuit)
 
+        if self.backend.name == "aer_simulator_matrix_product_state":
+            self.backend.set_max_qubits(flat.num_qubits)
+
         native_qc = QuantumCircuit(flat.num_qubits, flat.num_clbits)
         param_map = {}
 
@@ -149,7 +160,8 @@ class AerRunner(BaseRunner):
             elif gate == "ccx":
                 native_qc.ccx(*q_args)
             elif gate == "mcx":
-                native_qc.mcx(*q_args)
+                controls, target = self._mcx_wires(inst)
+                native_qc.mcx(controls, target)
             elif gate == "cswap":
                 native_qc.cswap(*q_args)
             elif gate == "barrier":

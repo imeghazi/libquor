@@ -1,5 +1,8 @@
-# quantum_or_lib/converters/ising.py
+"""
+quantum_or_lib/converters/ising.py
 
+QUBO -> Ising conversion and Ising -> Pauli-string Hamiltonians.
+"""
 
 def qubo_to_ising(qubo: dict) -> tuple[float, dict, dict]:
     """QUBO (x in {0,1}) to Ising (s in {-1,1})"""

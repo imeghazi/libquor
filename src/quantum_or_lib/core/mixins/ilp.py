@@ -4,20 +4,21 @@ quantum_or_lib/core/mixins/ilp.py
 Interface mixin for problems solvable via Integer Linear Programming (ILP).
 
 Inherit alongside QuantumOptimizationProblem to declare support
-for classical exact solvers (e.g., using PuLP, Gurobi, or SCIP).
+for classical exact solvers (e.g., using Pyomo, Gurobi, or SCIP).
 
 Example:
 
     class TSPProblem(QuantumOptimizationProblem, ILPMixin):
         def get_ilp_model(self):
-            # import pulp
-            # prob = pulp.LpProblem("TSP_Problem", pulp.LpMinimize)
+            # import pyomo.environ as pyo
+            # model = pyo.ConcreteModel()
             # ... define variables, constraints, and objective ...
-            # return prob
+            # return model
 """
 
 from abc import ABC, abstractmethod
 from typing import Any
+
 from quantum_or_lib.classical_solvers._base import BaseILPSolver
 from quantum_or_lib.core.output import OutputLevel
 
@@ -36,11 +37,10 @@ class ILPMixin(ABC):
         Builds and returns the ILP model for the problem.
 
         Returns:
-            The optimization model object (e.g., a pulp.LpProblem or
-            gurobipy.Model) fully defined with variables, constraints,
+            The optimization model object (e.g., a pyomo.environ.ConcreteModel
+            or gurobipy.Model) fully defined with variables, constraints,
             and an objective.
         """
-        pass
 
     def solve_ilp(
         self,
@@ -50,18 +50,18 @@ class ILPMixin(ABC):
     ) -> dict:
         """
         Solves the ILP model using the provided solver.
-        Defaults to PuLPSolver with CBC if none provided.
+        Defaults to PyomoSolver with CBC if none provided.
 
         Args:
-            solver: BaseILPSolver instance. Defaults to PuLPSolver.
+            solver: BaseILPSolver instance. Defaults to PyomoSolver.
 
         Returns:
             Standardised result dict from the solver.
         """
         if solver is None:
-            from quantum_or_lib.classical_solvers.pulp_solver import PuLPSolver
+            from quantum_or_lib.classical_solvers.pyomo_solver import PyomoSolver
 
-            solver = PuLPSolver(**kwargs)
+            solver = PyomoSolver(**kwargs)
 
         model = self.get_ilp_model()
         result = solver.solve(model, output_level=output_level)

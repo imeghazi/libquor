@@ -19,11 +19,14 @@ def to_sparse_pauli_op(hamiltonian: list):
                      length must equal the number of qubits.
 
     Returns:
-        qiskit.quantum_info.SparsePauliOp instance.
+        qiskit.quantum_info.SparsePauliOp instance (labels reversed to
+        Qiskit's little-endian order).
     """
     from qiskit.quantum_info import SparsePauliOp
 
-    paulis = [p for _, p in hamiltonian]
+    # Our convention: character i acts on qubit i (qubit 0 leftmost).
+    # Qiskit labels are little-endian (qubit 0 rightmost), so reverse.
+    paulis = [p[::-1] for _, p in hamiltonian]
     coeffs = [c for c, _ in hamiltonian]
     return SparsePauliOp(paulis, coeffs=coeffs)
 
