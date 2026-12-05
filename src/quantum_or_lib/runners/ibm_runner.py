@@ -19,6 +19,7 @@ from pathlib import Path
 from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit
 from quantum_or_lib.runners._hamiltonian import to_sparse_pauli_op
 from quantum_or_lib.core.circuit import QCircuit
+from quantum_or_lib.utils.optional import require
 
 try:
     from platformdirs import user_config_dir
@@ -78,13 +79,8 @@ class IBMRunner(BaseRunner):
         service=None,
         resilience_level: int = 1,
     ):
-        try:
-            from qiskit_ibm_runtime import QiskitRuntimeService
-        except ImportError:
-            raise ImportError(
-                "qiskit-ibm-runtime is required for IBMRunner. "
-                "Install it with: pip install .[ibm]"
-            )
+        """Connect to IBM Quantum and select a backend; see the class docstring for the arguments."""
+        require("qiskit_ibm_runtime", "ibm", feature="IBMRunner")
 
         print("Backend: IBMRunner")
         print("==================================")
@@ -277,7 +273,8 @@ class IBMRunner(BaseRunner):
             elif gate == "ccx":
                 native_qc.ccx(*q_args)
             elif gate == "mcx":
-                native_qc.mcx(*q_args)
+                controls, target = self._mcx_wires(inst)
+                native_qc.mcx(controls, target)
             elif gate == "cswap":
                 native_qc.cswap(*q_args)
             elif gate == "barrier":

@@ -1,5 +1,5 @@
 """
-quantum_or_lib/benchmarking/sweep.py
+quantum_or_lib/experiments/sweep.py
 
 Generates lists of AlgorithmConfig from the cartesian product of named axes,
 so that combinatorial experiments (encoding x ansatz x ...) do not require
@@ -14,7 +14,7 @@ from collections.abc import Callable
 from itertools import product
 from typing import Any
 
-from quantum_or_lib.benchmarking.config import AlgorithmConfig
+from quantum_or_lib.experiments.config import AlgorithmConfig
 
 
 def sweep(
@@ -23,7 +23,6 @@ def sweep(
     problem_wrapper_factory: Callable[..., Callable] | None = None,
     base_init_kwargs: dict | None = None,
     base_run_kwargs: dict | None = None,
-    name_template: str | None = None,
 ) -> list[AlgorithmConfig]:
     """
     Builds one AlgorithmConfig per combination in the cartesian product of axes.
@@ -39,9 +38,10 @@ def sweep(
               parameter names; remaining axis values go to run_kwargs.
         base_init_kwargs: kwargs shared by every generated config at init time.
         base_run_kwargs: kwargs shared by every generated config at run time.
-        name_template: format string for the config name, e.g.
-              "FVQE-{encoding}-{ansatz}". Defaults to "{cls}-" followed by
-              the axis value names joined with "-".
+
+    Each config gets tags={axis: value name}; its name is derived from the
+    class and those tags (e.g. "FVQE-lehmer"), see AlgorithmConfig and
+    assign_labels.
 
     Returns:
         List of AlgorithmConfig, one per combination, in product() order.
@@ -62,12 +62,6 @@ def sweep(
             axis: axes[axis][label] for axis, label in axis_value_labels.items()
         }
 
-        name = (
-            name_template.format(cls=cls.__name__, **axis_value_labels)
-            if name_template
-            else f"{cls.__name__}-" + "-".join(axis_value_labels.values())
-        )
-
         init_kwargs = dict(base_init_kwargs or {})
         run_kwargs = dict(base_run_kwargs or {})
         wrapper = None
@@ -87,8 +81,8 @@ def sweep(
         configs.append(
             AlgorithmConfig(
                 cls=cls,
-                name=name,
                 problem_wrapper=wrapper,
+                tags=axis_value_labels,
                 init_kwargs=init_kwargs,
                 run_kwargs=run_kwargs,
             )

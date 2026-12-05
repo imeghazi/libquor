@@ -1,4 +1,11 @@
+"""
+quantum_or_lib/algorithms/optimizers/scipy_optimizer.py
+
+Optimizer backed by scipy.optimize.minimize (COBYLA, Nelder-Mead, ...).
+"""
+
 from ._base import BaseOptimizer
+from quantum_or_lib.utils.optional import require
 
 
 class _EarlyStop(Exception):
@@ -24,14 +31,9 @@ class ScipyOptimizer(BaseOptimizer):
         Raises:
             ImportError: if scipy is not installed.
         """
-        try:
-            from scipy.optimize import minimize
-        except ImportError as e:
-            raise ImportError(
-                "ScipyOptimizer requires scipy. Install it with: "
-                "pip install quantum_or_lib[scipy]"
-            ) from e
-        self._minimize = minimize
+        self._minimize = require(
+            "scipy.optimize", "scipy", feature="ScipyOptimizer"
+        ).minimize
         self.method = method
         self.scipy_options = scipy_options
 
@@ -74,6 +76,7 @@ class ScipyOptimizer(BaseOptimizer):
         last_theta = {"x": theta0.copy()}
 
         def objective(theta):
+            """Evaluate theta for scipy, report it, and raise _EarlyStop once the cost plateaus."""
             result = evaluator(theta)
             last_theta["x"] = theta
             if callback:

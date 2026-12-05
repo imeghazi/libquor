@@ -13,6 +13,7 @@ from quantum_or_lib.runners._hamiltonian import (
     expectation_from_counts,
 )
 from quantum_or_lib.core.circuit import QCircuit
+from quantum_or_lib.utils.optional import require
 
 
 class AerRunner(BaseRunner):
@@ -48,13 +49,18 @@ class AerRunner(BaseRunner):
         seed: int | None = None,
         **kwargs,
     ):
-        try:
-            from qiskit_aer import AerSimulator
-        except ImportError:
-            raise ImportError(
-                "qiskit-aer is required for AerRunner. "
-                "Install it with: pip install .[qiskit]"
-            )
+        """
+        Args:
+            use_shots_for_expval: estimate expectation values from shots instead
+                                  of the exact statevector.
+            seed:                 simulator seed for reproducible sampling.
+            **kwargs:             forwarded to qiskit_aer.AerSimulator (e.g. method,
+                                  max_parallel_threads, max_memory_mb).
+
+        Raises:
+            ImportError: if qiskit-aer is not installed.
+        """
+        require("qiskit_aer", "qiskit", feature="AerRunner")
 
         self.args = kwargs
         self.use_shots_for_expval = use_shots_for_expval
@@ -154,7 +160,8 @@ class AerRunner(BaseRunner):
             elif gate == "ccx":
                 native_qc.ccx(*q_args)
             elif gate == "mcx":
-                native_qc.mcx(*q_args)
+                controls, target = self._mcx_wires(inst)
+                native_qc.mcx(controls, target)
             elif gate == "cswap":
                 native_qc.cswap(*q_args)
             elif gate == "barrier":

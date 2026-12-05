@@ -1,3 +1,9 @@
+"""
+quantum_or_lib/algorithms/optimizers/gradients/finite_difference.py
+
+Central finite-difference gradient estimator.
+"""
+
 import numpy as np
 from ._base import BaseGradientEstimator
 from .parameter_shift import _value

@@ -8,7 +8,7 @@ Reference: Peruzzo et al. (2014) — "A variational eigenvalue solver on a photo
 Usage:
 
     from quantum_or_lib.algorithms.vqe import VQE
-    from quantum_or_lib.ansatz.ry_brickwork import ry_brickwork_ansatz
+    from quantum_or_lib.ansatzes.ry_brickwork import ry_brickwork_ansatz
     from quantum_or_lib.core.output import OutputLevel
     from scipy.optimize import minimize
 
@@ -103,7 +103,7 @@ class VQE(VariationalAlgorithm):
                             steps. Used for progress bar when set.
             optimizer:      BaseOptimizer instance.
                             Defaults to the instance's optimizer.
-            output_level:   OutputLevel.SILENT  — no output (benchmarks).
+            output_level:   OutputLevel.SILENT  — no output (experiments).
                             OutputLevel.COMPACT — progress bar only (default).
                             OutputLevel.VERBOSE — progress bar + per-iteration details.
                             OutputLevel.DEBUG   — verbose + circuit drawing.
@@ -116,8 +116,8 @@ class VQE(VariationalAlgorithm):
                             is allowed to trigger. Ignored if `tol` is None.
 
         Returns:
-            OptimizationResult with best_bitstring, best_cost, counts,
-            histories, optimal_params.
+            OptimizationResult with final_best_bitstring, final_best_cost,
+            final_counts, histories, final_params.
 
         Raises:
             ValueError: if p <= 0, num_shots <= 0, or max_eval <= 0.
@@ -182,8 +182,10 @@ class VQE(VariationalAlgorithm):
             self._state_prep, optimal_params, self._n, p
         )
         decision_qubits = self.problem.num_decision_qubits
-        for q in range(decision_qubits):
-            final_circuit.measure(q, q)
+        final_circuit.ensure_clbits(decision_qubits)
+        final_circuit.measure_all(
+            qubits=range(decision_qubits), clbits=range(decision_qubits)
+        )
         counts = self.runner.execute(final_circuit, shots=num_shots)
 
         best_bitstring = min(
@@ -198,10 +200,10 @@ class VQE(VariationalAlgorithm):
             print(f"{'─' * 50}\n")
 
         return OptimizationResult(
-            best_bitstring=best_bitstring,
-            best_cost=best_cost,
-            counts=counts,
-            optimal_params=optimal_params,
+            final_best_bitstring=best_bitstring,
+            final_best_cost=best_cost,
+            final_counts=counts,
+            final_params=optimal_params,
             histories=histories,
         )
 
@@ -223,6 +225,17 @@ class VQE(VariationalAlgorithm):
         return qc
 
     def build_circuit(self, theta: np.ndarray, p: int, state_prep=None) -> QCircuit:
+        """
+        Public helper: build the VQE circuit for given parameters.
+
+        Args:
+            theta:      parameters passed to the ansatz.
+            p:          number of ansatz layers.
+            state_prep: state preparation callable. Defaults to problem.get_state_preparation.
+
+        Returns:
+            The QCircuit.
+        """
         if state_prep is None:
             state_prep = self.problem.get_state_preparation
         return self._build_circuit(state_prep, theta, self.problem.num_qubits, p)

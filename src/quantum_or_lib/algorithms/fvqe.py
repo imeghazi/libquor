@@ -27,6 +27,16 @@ class FVQE(VariationalAlgorithm):
     """
 
     def __init__(self, problem, runner, optimizer=None):
+        """
+        Args:
+            problem:   problem implementing FVQEMixin.
+            runner:    runner used to execute circuits.
+            optimizer: parameter optimizer. Defaults to FilteredNaturalGradient
+                       with parameter-shift gradients.
+
+        Raises:
+            TypeError: if the problem does not implement FVQEMixin.
+        """
         if not isinstance(problem, FVQEMixin):
             raise TypeError(
                 f"FVQE requires the problem to implement FVQEMixin. "
@@ -41,6 +51,17 @@ class FVQE(VariationalAlgorithm):
         self._tau = None
 
     def evaluate(self, theta: np.ndarray) -> EvalResult:
+        """
+        Execute the compiled circuit at theta and compute FVQE quantities.
+
+        Args:
+            theta: parameter vector, ordered like the circuit's parameter names.
+
+        Returns:
+            EvalResult with the average cost, the best sampled cost, the counts and
+            extra["filtered_F"] = mean of cost^(-tau) over the shots (the filtered
+            objective used by FilteredNaturalGradient).
+        """
         bindings = {self._param_names[i]: theta[i] for i in range(len(theta))}
         counts = self.runner.execute_compiled(
             self._compiled_circuit, bindings, self._num_shots
@@ -76,6 +97,31 @@ class FVQE(VariationalAlgorithm):
         patience: int = 10,
         min_iterations: int = 0,
     ) -> OptimizationResult:
+        """
+        Optimise the ansatz parameters with the filtering VQE loop.
+
+        Args:
+            p:              number of ansatz layers.
+            max_eval:       maximum number of optimizer iterations.
+            num_shots:      shots per circuit execution.
+            initial_params: starting parameters. Defaults to problem.get_initial_params(p).
+            tau:            filter order. Defaults to problem.get_filter_order().
+            ansatz:         ansatz callable(qc, theta, n, p). Defaults to problem.get_ansatz().
+            state_prep:     state preparation callable(problem) -> QCircuit.
+                            Defaults to the problem's get_fvqe_state_preparation.
+            optimizer:      optimizer overriding the one given at construction.
+            output_level:   console verbosity.
+            tol:            plateau tolerance for early stopping (None disables it).
+            patience:       window size (iterations) for the plateau check.
+            min_iterations: iterations to run before early stopping may trigger.
+
+        Returns:
+            OptimizationResult with the best bitstring/cost, final counts, final
+            params and per-iteration histories.
+
+        Raises:
+            ValueError: if p, max_eval or num_shots is not positive.
+        """
         if p <= 0:
             raise ValueError(f"p must be positive, got {p}.")
         if max_eval <= 0:
@@ -168,13 +214,40 @@ class FVQE(VariationalAlgorithm):
         )
 
     def _build_circuit(self, state_prep, theta, n, p, ansatz) -> QCircuit:
+        """
+        Assemble state preparation + ansatz and measure the decision qubits.
+
+        Args:
+            state_prep: callable(problem) -> QCircuit.
+            theta:      parameters (symbolic or numeric) passed to the ansatz.
+            n:          number of qubits the ansatz acts on.
+            p:          number of ansatz layers.
+            ansatz:     callable(qc, theta, n, p), applied in place.
+
+        Returns:
+            The measured QCircuit.
+        """
         qc = state_prep(self.problem)
         ansatz(qc, theta, n, p)
         decision_qubits = self.problem.num_decision_qubits
+        qc.ensure_clbits(decision_qubits)
         qc.measure_all(qubits=range(decision_qubits), clbits=range(decision_qubits))
         return qc
 
     def build_circuit(self, theta, p, ansatz=None, state_prep=None) -> QCircuit:
+        """
+        Public helper: build the FVQE circuit for given parameters.
+
+        Args:
+            theta:      parameters passed to the ansatz.
+            p:          number of ansatz layers.
+            ansatz:     ansatz callable. Defaults to problem.get_ansatz().
+            state_prep: state preparation callable. Defaults to the problem's
+                        get_fvqe_state_preparation.
+
+        Returns:
+            The measured QCircuit.
+        """
         ansatz = ansatz if ansatz is not None else self.problem.get_ansatz()
         state_prep = (
             state_prep

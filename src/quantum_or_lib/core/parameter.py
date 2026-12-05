@@ -1,5 +1,10 @@
+"""
+quantum_or_lib/core/parameter.py
+
+Parameter — symbolic/numeric circuit parameter backed by a small lazy AST.
+"""
+
 from __future__ import annotations
-import math
 from typing import Union
 
 
@@ -12,9 +17,11 @@ class _Const:
     __slots__ = ("value",)
 
     def __init__(self, value: float):
+        """Store the value as a float."""
         self.value = float(value)
 
     def __repr__(self) -> str:
+        """The value's repr."""
         return f"{self.value!r}"
 
 
@@ -24,11 +31,19 @@ class _Symbol:
     __slots__ = ("name",)
 
     def __init__(self, name: str):
+        """
+        Args:
+            name: non-empty symbol name.
+
+        Raises:
+            TypeError: if name is not a non-empty string.
+        """
         if not isinstance(name, str) or not name:
             raise TypeError("Symbol name must be a non-empty string.")
         self.name = name
 
     def __repr__(self) -> str:
+        """The symbol name."""
         return self.name
 
 
@@ -46,6 +61,15 @@ class _Node:
     BINARY = frozenset({"add", "sub", "mul", "div"})
 
     def __init__(self, op: str, left: "Parameter", right: "Parameter | None" = None):
+        """
+        Args:
+            op:    one of 'add', 'sub', 'mul', 'div', 'neg'.
+            left:  left operand.
+            right: right operand (None for 'neg').
+
+        Raises:
+            ValueError: on an unknown op or a binary op without right operand.
+        """
         if op not in self.UNARY | self.BINARY:
             raise ValueError(f"Unknown op {op!r}")
         if op in self.BINARY and right is None:
@@ -55,6 +79,7 @@ class _Node:
         self.right = right
 
     def __repr__(self) -> str:
+        """Infix representation, fully parenthesised."""
         if self.op == "neg":
             return f"(-{self.left!r})"
         symbols = {"add": "+", "sub": "-", "mul": "*", "div": "/"}
@@ -97,6 +122,14 @@ class Parameter:
     """
 
     def __init__(self, v: Union[float, int, str, "Parameter"]):
+        """
+        Args:
+            v: float/int (constant), str (symbol), Parameter (shared node) or an
+               internal AST node.
+
+        Raises:
+            TypeError: for bool or any unsupported type.
+        """
         if isinstance(v, Parameter):
             self._node: _ASTNode = v._node
         elif isinstance(v, bool):
@@ -114,12 +147,14 @@ class Parameter:
 
     @staticmethod
     def _wrap(node: _ASTNode) -> "Parameter":
+        """Build a Parameter around an existing AST node without validation."""
         p = object.__new__(Parameter)
         p._node = node
         return p
 
     @staticmethod
     def _coerce(other) -> "Parameter":
+        """Return other as a Parameter (wrapping plain numbers/strings)."""
         if isinstance(other, Parameter):
             return other
         return Parameter(other)
@@ -155,41 +190,67 @@ class Parameter:
     # ------------------------------------------------------------------
 
     def __add__(self, other) -> "Parameter":
+        """self + other, as a lazy expression."""
         return Parameter._wrap(_Node("add", self, self._coerce(other)))
 
     def __radd__(self, other) -> "Parameter":
+        """other + self, as a lazy expression."""
         return Parameter._wrap(_Node("add", self._coerce(other), self))
 
     def __sub__(self, other) -> "Parameter":
+        """self - other, as a lazy expression."""
         return Parameter._wrap(_Node("sub", self, self._coerce(other)))
 
     def __rsub__(self, other) -> "Parameter":
+        """other - self, as a lazy expression."""
         return Parameter._wrap(_Node("sub", self._coerce(other), self))
 
     def __mul__(self, other) -> "Parameter":
+        """self * other, as a lazy expression."""
         return Parameter._wrap(_Node("mul", self, self._coerce(other)))
 
     def __rmul__(self, other) -> "Parameter":
+        """other * self, as a lazy expression."""
         return Parameter._wrap(_Node("mul", self._coerce(other), self))
 
     def __truediv__(self, other) -> "Parameter":
+        """
+        self / other, as a lazy expression.
+
+        Raises:
+            ZeroDivisionError: if other is a concrete zero.
+        """
         o = self._coerce(other)
         if o.is_concrete() and _evaluate(o._node, {}) == 0.0:
             raise ZeroDivisionError("Parameter division by zero.")
         return Parameter._wrap(_Node("div", self, o))
 
     def __rtruediv__(self, other) -> "Parameter":
+        """
+        other / self, as a lazy expression.
+
+        Raises:
+            ZeroDivisionError: if self is a concrete zero.
+        """
         if self.is_concrete() and _evaluate(self._node, {}) == 0.0:
             raise ZeroDivisionError("Parameter division by zero.")
         return Parameter._wrap(_Node("div", self._coerce(other), self))
 
     def __neg__(self) -> "Parameter":
+        """-self, as a lazy expression."""
         return Parameter._wrap(_Node("neg", self))
 
     def __pos__(self) -> "Parameter":
+        """+self (same expression)."""
         return Parameter._wrap(self._node)
 
     def __abs__(self) -> "Parameter":
+        """
+        abs(self) for concrete parameters.
+
+        Raises:
+            TypeError: if the parameter is symbolic.
+        """
         if self.is_concrete():
             return Parameter(abs(_evaluate(self._node, {})))
         raise TypeError("abs() is not supported on symbolic Parameters.")
@@ -197,6 +258,12 @@ class Parameter:
     # Conversion
 
     def __float__(self) -> float:
+        """
+        Numeric value of a concrete parameter.
+
+        Raises:
+            TypeError: if any symbol is still unbound.
+        """
         if not self.is_concrete():
             raise TypeError(
                 f"Cannot convert symbolic Parameter {self!r} to float. "
@@ -205,11 +272,13 @@ class Parameter:
         return _evaluate(self._node, {})
 
     def __int__(self) -> int:
+        """int(float(self))."""
         return int(float(self))
 
     # Comparison / hashing
 
     def __eq__(self, other) -> bool:
+        """Structural equality with a Parameter, numeric equality with an int/float."""
         if isinstance(other, Parameter):
             return _structurally_equal(self._node, other._node)
         if isinstance(other, (int, float)):
@@ -217,9 +286,11 @@ class Parameter:
         return NotImplemented
 
     def __hash__(self) -> int:
+        """Hash of the expression structure (consistent with __eq__ between Parameters)."""
         return hash(_hash_node(self._node))
 
     def __repr__(self) -> str:
+        """Parameter(<expression>)."""
         return f"Parameter({self._node!r})"
 
 
@@ -227,6 +298,7 @@ class Parameter:
 
 
 def _collect_symbols(node: _ASTNode) -> set[str]:
+    """Set of symbol names appearing in the AST."""
     if isinstance(node, _Const):
         return set()
     if isinstance(node, _Symbol):
@@ -284,7 +356,8 @@ def _bind_node(node: _ASTNode, values: dict[str, float]) -> _ASTNode:
 
 
 def _structurally_equal(a: _ASTNode, b: _ASTNode) -> bool:
-    if type(a) is type(b):
+    """True if two ASTs have the same shape, ops, constants and symbol names."""
+    if type(a) is not type(b):
         return False
     if isinstance(a, _Const):
         return a.value == b.value
@@ -302,6 +375,7 @@ def _structurally_equal(a: _ASTNode, b: _ASTNode) -> bool:
 
 
 def _hash_node(node: _ASTNode) -> tuple:
+    """Hashable tuple encoding of the AST structure."""
     if isinstance(node, _Const):
         return ("const", node.value)
     if isinstance(node, _Symbol):

@@ -8,46 +8,55 @@
 
 ```
 quantum_or_lib/
-├── ansatz/             # Reusable parameterised circuit templates
-│   └── ry_brickwork.py # RY + brickwork CX ansatz
-├── core/               # Base classes and backend abstraction
-│   ├── circuit.py      # QCircuit — the pure IR (Intermediate Representation) wrapper
-│   ├── problem.py      # QuantumOptimizationProblem — base class for all problems
-│   ├── mixins/         # Algorithm interfaces (GroverMixin, QAOAMixin, VQEMixin, FVQEMixin)
-    └── output.py       # Enum for output level
-├── benchmarking/       # Large-scale execution and experiment configuration
-├── arithmetic/         # Quantum arithmetic operations
-│   ├── adders.py       # Ripple-carry adder (add, cadd)
-│   ├── subtractors.py  # Subtractor (subs, csubs)
-│   ├── comparators.py  # leq, eq, neq
-│   ├── swaps.py        # swap, cswap, register variants
-│   └── counting.py     # popcount (Hamming weight)
-├── constraints/        # OR constraint oracles
-│   └── alldiff.py      # All-different constraint
-├── algorithms/         # Solving algorithms
-│   ├── grover.py       # Quantum Minimum Finding (Durr-Hoyer)
-│   ├── qaoa.py         # QAOA
-│   ├── vqe.py          # VQE
-│   └── fvqe.py         # Filtering VQE
-├── converters/         # Translates generic mathematical formulations (QUBO/Ising) into Paulis
-├── classical_solvers/  # Classical solvers for comparison purpose
-├── primitives/         # Low-level gate operations
-│   ├── encodings.py    # Classical → quantum register encoding
-│   └── phase.py        # Phase rotation primitives (QAOA cost operator)
-├── runners/            # Circuit execution backends (translates IR to native framework)
-│   ├── _base.py        # Abstract contracts and param resolution routines
-│   ├── numpy_runner.py # Bare-metal statevector simulator (fastest for <15 qubits)
-│   ├── aer_runner.py   # Qiskit Aer local simulator
-│   ├── ibm_runner.py   # IBM Quantum hardware
-│   ├── matcha_runner.py # Quantum Matcha Tea (MPS/TTN tensor networks)
-│   ├── myqlm_runner.py # Atos/Eviden myQLM simulator
-│   └── pennylane_runner.py # Xanadu PennyLane framework
-├── stats/
-|   └── stats.py        # Managing stats output
-└── utils/              # Classical utilities
-    ├── bits.py         # bitfield, complement
-    ├── results.py      # counts processing
-    └── stats.py        # stats processing
+├── core/                 # Base classes and backend abstraction
+│   ├── circuit.py        # QCircuit — the pure IR (Intermediate Representation)
+│   ├── parameter.py      # Parameter — symbolic/numeric gate parameters (lazy expressions)
+│   ├── problem.py        # QuantumOptimizationProblem — base class for all problems
+│   ├── mixins/           # Algorithm interfaces (QMFMixin, QAOAMixin, VQEMixin, FVQEMixin, ILPMixin)
+│   └── output.py         # OutputLevel enum (silent / compact / verbose / debug)
+├── algorithms/           # Solving algorithms
+│   ├── qmf.py            # Quantum Minimum Finding (Dürr-Hoyer, Grover-based)
+│   ├── qaoa.py           # QAOA
+│   ├── vqe.py            # VQE
+│   ├── fvqe.py           # Filtering VQE
+│   └── optimizers/       # Parameter optimizers (scipy, Bayesian, gradient descent,
+│                         #   filtered natural gradient) and gradient estimators
+├── ansatzes/             # Reusable parameterised circuit templates
+│   └── ry_brickwork.py   # RY + brickwork CX ansatz
+├── arithmetic/           # Reversible quantum arithmetic
+│   ├── adders.py         # Ripple-carry adder (add, cadd)
+│   ├── substractors.py   # Subtractor (subs, csubs)
+│   ├── comparators.py    # leq, eq, neq
+│   ├── swaps.py          # swap, cswap, register variants
+│   └── counting.py       # popcount (Hamming weight)
+├── constraints/          # OR constraint oracles
+│   └── alldiff.py        # All-different constraint
+├── converters/           # QUBO / Ising -> Pauli-string Hamiltonians
+├── classical_solvers/    # Classical ILP solvers (Pyomo) for ground truth
+├── primitives/           # Low-level gate operations
+│   ├── encodings.py      # Classical -> quantum register encoding
+│   └── phase.py          # Phase rotation primitives (QAOA cost operator)
+├── runners/              # Circuit execution backends (translate the IR to a native framework)
+│   ├── _base.py          # Abstract contracts and parameter resolution
+│   ├── numpy_runner.py   # Bare-metal statevector simulator (fastest for small circuits)
+│   ├── aer_runner.py     # Qiskit Aer local simulator
+│   ├── ibm_runner.py     # IBM Quantum hardware
+│   ├── matcha_runner.py  # Quantum Matcha Tea (MPS/TTN, qiskit<2)
+│   ├── myqlm_runner.py   # Eviden myQLM simulator
+│   └── pennylane_runner.py # Xanadu PennyLane
+├── experiments/          # Experiment orchestration (see "Experiments" below)
+│   ├── experiment.py     # Experiment — runs algorithms x instances x runs, writes raw records
+│   ├── config.py         # AlgorithmConfig, MetricsConfig
+│   ├── sweep.py          # sweep() — AlgorithmConfigs from a cartesian product of axes
+│   ├── sharding.py       # ShardContext + work-splitting strategies (SLURM arrays)
+│   ├── computations.py   # Extra per-shard computations attached to an Experiment
+│   ├── records.py        # Run-record schema + typed write/read/merge of run files
+│   └── merge.py          # Folder-level merge of runs and computation outputs
+├── io/                   # Generic file handling: naming, frame read/write, JSONL backup, shard merge
+└── utils/                # Classical utilities
+    ├── bits.py           # bitfield, complement
+    ├── results.py        # counts processing
+    └── stats.py          # moving average and other statistics helpers
 ```
 
 ---
@@ -61,8 +70,9 @@ qc = QCircuit(num_qubits=4)  # No backend specified here!
 qc.h(0)
 qc.cx(0, 1)
 qc.rz(1.57, 2)
-# Or with symbolic parameters:
-qc.rz(("gamma_0", 2.0), 3) 
+# Or with symbolic parameters, bound at execution time:
+from quantum_or_lib.core.parameter import Parameter
+qc.rz(Parameter("gamma_0") * 2.0, 3)
 ```
 
 **Problem repos own the modelling.** The lib does not include problem implementations. Each problem lives in its own repo and inherits from `QuantumOptimizationProblem` plus the algorithm mixins it supports.
@@ -75,8 +85,8 @@ qc.rz(("gamma_0", 2.0), 3)
 
 The library features distinct families of quantum algorithms tailored for Operations Research, supporting both oracle-based and variational workflows:
 
-* **Grover Minimization (Quantum Minimum Finding):** Based on the Dürr-Hoyer framework. It uses a problem-defined dynamic quantum oracle combined with low-level arithmetic operators (adders, comparators) to iteratively find the absolute minimum of an unstructured or structured classical cost function with quadratic speedup.
-* **QAOA (Quantum Approximate Optimization Algorithm):** A variational ansatz designed for combinatorial optimization problems. It alternates layers of a cost Hamiltonian (compiled automatically from a PyQUBO mathematical model into Pauli string observables) and a mixer Hamiltonian to explore the solution space.
+* **QMF (Quantum Minimum Finding):** Based on the Dürr-Hoyer framework. It uses a problem-defined dynamic quantum oracle combined with low-level arithmetic operators (adders, comparators) to iteratively find the absolute minimum of an unstructured or structured classical cost function with quadratic speedup.
+* **QAOA (Quantum Approximate Optimization Algorithm):** A variational ansatz designed for combinatorial optimization problems. It alternates layers of a cost Hamiltonian (Pauli strings, e.g. obtained from a QUBO via `converters.ising`) and a mixer Hamiltonian to explore the solution space.
 * **VQE (Variational Quantum Eigensolver):** A general-purpose variational algorithm that utilizes customizable, hardware-efficient or problem-inspired templates (such as the provided `ry_brickwork_ansatz`) to search for the ground state energy of problem Hamiltonians.
 * **FVQE (Filtering Variational Quantum Eigensolver):** An advanced variant of VQE optimized for combinatorial optimization and highly constrained Operations Research problems, utilizing filtering operators to improve convergence performance.
 
@@ -85,13 +95,26 @@ The library features distinct families of quantum algorithms tailored for Operat
 ## Installation
 
 ```bash
-# Development (editable install from source)
-pip install -e git+[https://gite.lirmm.fr/quantum/quantum-or-lib](https://gite.lirmm.fr/quantum/quantum-or-lib)
+# From the repository (development, editable)
+git clone https://gite.lirmm.fr/quantum/quantum-or-lib
+pip install -e "./quantum-or-lib[qiskit]"
 
-# Optional dependencies based on the runner you wish to use:
-pip install .[qiskit]
-pip install .[pennylane]
-pip install .[myqlm]
+# Or as a dependency (e.g. in a problems repo's pyproject.toml)
+pip install "quantum-or-lib @ git+https://gite.lirmm.fr/quantum/quantum-or-lib.git@dev"
+
+# Optional extras, depending on the runners / solvers you need:
+#   qiskit, pennylane, myqlm, ibm, matcha, ilp, scipy, bayesian, all-runners, all
+pip install -e ".[qiskit,ilp,scipy]"
+
+# Optional packages are imported lazily, at the point of use: the library always
+# imports, and a feature whose extra is missing raises MissingDependencyError
+# (an ImportError) naming the extra. New code should do the same:
+#   pyo = require("pyomo.environ", "ilp", feature="MySolver")
+# with `require` from quantum_or_lib.utils.optional.
+
+# matcha needs qiskit<2 and conflicts with ibm (which needs qiskit>=2):
+# use a separate environment for it. It is not part of all-runners.
+pip install -e ".[matcha,qiskit]"
 ```
 
 ---
@@ -101,12 +124,13 @@ pip install .[myqlm]
 A problem repo inherits `QuantumOptimizationProblem` and the mixin(s) for the algorithm(s) it supports.
 
 ```python
-from quantum_or_lib.core.problem import QuantumOptimizationProblem
-from quantum_or_lib.core.mixins.grover import GroverMixin
-from quantum_or_lib.core.mixins.qaoa import QAOAMixin
 from quantum_or_lib.core.circuit import QCircuit
+from quantum_or_lib.core.mixins.qaoa import QAOAMixin
+from quantum_or_lib.core.mixins.qmf import QMFMixin
+from quantum_or_lib.core.problem import QuantumOptimizationProblem
 
-class MyProblem(QuantumOptimizationProblem, GroverMixin, QAOAMixin):
+
+class MyProblem(QuantumOptimizationProblem, QMFMixin, QAOAMixin):
 
     def __init__(self, data):
         super().__init__(name="MyProblem")
@@ -119,35 +143,40 @@ class MyProblem(QuantumOptimizationProblem, GroverMixin, QAOAMixin):
 
     @property
     def num_decision_qubits(self) -> int:
-        # Only the solution variables — Grover diffuser acts on these
+        # Only the solution variables — the Grover diffuser acts on these
+        return ...
+
+    @property
+    def num_decision_variables(self) -> int:
         return ...
 
     def get_ancillas(self) -> list:
-        # Qubit indices available to borrow (must be |0⟩ after oracle)
+        # Qubit indices available to borrow (must be |0⟩ after the oracle)
         return ...
 
-    def get_grover_oracle(self, threshold=None) -> QCircuit:
+    def get_grover_oracle(self, threshold=None) -> QCircuit:       # QMFMixin
         qc = QCircuit(self.num_qubits, name="Oracle")
-        # build oracle using lib primitives and arithmetic
+        # build the oracle with lib primitives and arithmetic
         return qc
 
-    def get_cost_hamiltonian(self) -> list:
-        # list of (coefficient, pauli_string) tuples (Often generated via PyQUBO)
-        return [(1.0, 'ZZI'), (-0.5, 'IZI')]
+    def get_cost_hamiltonian(self) -> list:                        # QAOAMixin
+        # list of (coefficient, pauli_string)
+        return [(1.0, "ZZI"), (-0.5, "IZI")]
 
-    def get_state_preparation(self) -> QCircuit:
-        qc = QCircuit(self.num_qubits, num_clbits=self.num_decision_qubits, name="StatePrep")
-        for i in range(self.num_decision_qubits):
-            qc.h(i)
-        return qc
+    def decode(self, bitstring: str):
+        return ...                       # bitstring -> problem solution
 
-    def cost(self, bitstring: str) -> float:
-        # classical cost evaluation
-        return ...
+    def cost(self, solution) -> float:
+        return ...                       # classical cost evaluation
 
     def is_feasible(self, bitstring: str, threshold) -> bool:
-        # classical feasibility check
-        return ...
+        return ...                       # classical feasibility check
+
+    def solve_exactly(self) -> dict:
+        return ...                       # brute force / exact reference
+
+    def draw_solution(self, solution: str):
+        ...
 ```
 
 ---
@@ -155,46 +184,30 @@ class MyProblem(QuantumOptimizationProblem, GroverMixin, QAOAMixin):
 ## Running an algorithm
 
 ```python
-from quantum_or_lib.algorithms import Grover, QAOA, VQE
-from quantum_or_lib.runners import AerRunner, PennyLaneRunner
-from quantum_or_lib.ansatz.ry_brickwork import ry_brickwork_ansatz
-from scipy.optimize import minimize
+from quantum_or_lib.algorithms import QAOA, QMF, VQE
+from quantum_or_lib.algorithms.optimizers.scipy_optimizer import ScipyOptimizer
+from quantum_or_lib.ansatzes.ry_brickwork import ry_brickwork_ansatz
+from quantum_or_lib.runners import AerRunner, NumpyFastRunner, PennyLaneRunner
 
 problem = MyProblem(data=my_data)
 
-# You can swap runners without changing a single line of your problem
-runner = AerRunner(method="statevector") 
-# runner = PennyLaneRunner() 
-# runner = NumpyFastRunner()
+# Swap runners without changing a single line of the problem
+runner = NumpyFastRunner()
+# runner = AerRunner(method="statevector")
+# runner = PennyLaneRunner()
 
-# Grover — quantum minimum finding
-algorithm = Grover(
-    problem=problem,
-    runner=runner,
-    cost_fn=problem.cost,
-    feasibility_fn=problem.is_feasible,
+# QMF — quantum minimum finding
+result = QMF(problem, runner, feasibility_fn=problem.is_feasible).run(
+    initial_threshold=100, num_shots=1024
 )
-result = algorithm.run(initial_threshold=100, num_shots=1024, verbose=True)
 
 # QAOA
-algorithm = QAOA(
-    problem=problem,
-    runner=runner,
-    optimizer=lambda f, x0, maxiter=None: minimize(
-        f, x0, method="COBYLA",
-        options={"maxiter": maxiter} if maxiter else {}
-    ),
+result = QAOA(problem, runner, optimizer=ScipyOptimizer(method="COBYLA")).run(
+    p=3, num_shots=1024, max_eval=200
 )
-result = algorithm.run(p=3, num_shots=1024, maxiter=200, verbose=True)
 
 # VQE
-algorithm = VQE(
-    problem=problem,
-    runner=runner,
-    ansatz=ry_brickwork_ansatz,
-    optimizer=lambda f, x0, maxiter=None: minimize(f, x0, method="COBYLA"),
-)
-result = algorithm.run(p=2, num_shots=1024)
+result = VQE(problem, runner, ansatz=ry_brickwork_ansatz).run(p=2, num_shots=1024)
 ```
 
 ---
@@ -204,61 +217,89 @@ result = algorithm.run(p=2, num_shots=1024)
 Every algorithm returns the same `OptimizationResult`:
 
 ```python
-result.best_bitstring   # str  — best solution found
-result.best_cost        # float — cost of best solution
-result.counts           # dict  — full measurement counts {bitstring: occurrences}
-result.energy_history   # list  — cost/energy recorded at each iteration
-result.optimal_params   # np.ndarray | None — final parameters (None for Grover)
+result.final_best_bitstring  # str   — best solution found
+result.final_best_cost       # float — cost of the best solution
+result.final_counts          # dict  — final measurement counts {bitstring: occurrences}
+result.histories             # dict  — per-iteration lists: energy_history, best_cost_history,
+                             #         counts_history, n_circuit_executions_history
+result.final_params          # np.ndarray | None — final parameters (None for QMF)
+result.extra                 # dict  — algorithm-specific data
 ```
 
 ---
 
-## Benchmarking and Statistics
+## Experiments
 
-The library includes a robust, Polars-backed benchmarking framework (`quantum_or_lib.benchmarking`) to evaluate multiple algorithms or encodings simultaneously against the same exact problem instances. Classical solvers (like PuLP via `classical_solvers.pulp_solver`) can also be included to provide ground-truth baseline costs.
+`quantum_or_lib.experiments` runs several algorithms (or encodings) against the same problem instances and stores raw, per-run records with Polars. It is problem-agnostic: problem repos define the instances and algorithm configs. Classical solvers (Pyomo via `classical_solvers.pyomo_solver`) can provide ground-truth costs.
 
 ```python
-from quantum_or_lib.benchmarking import Benchmark
-from quantum_or_lib.benchmarking.config import AlgorithmConfig, MetricsConfig
-from quantum_or_lib.stats import BenchmarkStats
+from functools import partial
+from quantum_or_lib.experiments import (
+    Experiment, AlgorithmConfig, MetricsConfig, ShardContext, sharding, merge_experiment,
+)
+from quantum_or_lib.algorithms import FVQE
 
-# 1. Define the benchmark orchestration
-benchmark = Benchmark(
-    # problem_factory generates the instance once per seed to ensure fair comparison
+shard = ShardContext.from_env()            # SLURM_ARRAY_* vars + run tag, or 0/1 locally
+
+experiment = Experiment(
+    # problem_factory generates each instance once per seed -> fair comparison
     problem_factory=lambda seed: MyProblem.generate_instance(seed=seed),
+    instance_params=[{"seed": i} for i in range(10)],
     algorithms=[
-        AlgorithmConfig(
-            cls=FVQE,
-            name="FVQE-ApproachA",
-            problem_wrapper=lambda p: p.with_encoding("A"),
-            init_kwargs=dict(ansatz=my_ansatz_a),
-            run_kwargs=dict(p=1, num_iterations=100, num_shots=1024),
-        ),
-        AlgorithmConfig(
-            cls=FVQE,
-            name="FVQE-ApproachB",
-            problem_wrapper=lambda p: p.with_encoding("B"),
-            init_kwargs=dict(ansatz=my_ansatz_b),
-            run_kwargs=dict(p=1, num_iterations=100, num_shots=1024),
-        ),
+        # No names: each label is derived as "{class}-{tag values}" -> "FVQE-A", "FVQE-B"
+        # (sweep() sets the tags for you from its axes).
+        AlgorithmConfig(cls=FVQE, tags={"encoding": "A"}, problem_wrapper=lambda p: p.with_encoding("A"),
+                        run_kwargs=dict(p=1, max_eval=100, num_shots=1024)),
+        AlgorithmConfig(cls=FVQE, tags={"encoding": "B"}, problem_wrapper=lambda p: p.with_encoding("B"),
+                        run_kwargs=dict(p=1, max_eval=100, num_shots=1024)),
     ],
     runner=runner,
-    instance_params=[{"seed": i} for i in range(10)], # Run across 10 random seeds
-    n_runs_per_instance=5,                            # Run 5 times per seed
-    include_ilp=True,                                 # Solve exact using classical_solvers
-    metrics=MetricsConfig(energy_history=True, best_cost_history=True, optimal_cost=True)
+    n_runs_per_instance=5,
+    optimum="ilp",   # ground truth: "ilp", "exact" or None (default: nothing computed)
+    metrics=MetricsConfig(energy_history=True, best_cost_history=True, optimal_cost=True),
+    # Extra computations: any callable(ctx) run once per shard, result stored next to the runs
+    computations={"my_analysis": partial(my_analysis, some_option=3)},
+    output_dir="./results",
+    experiment_name="my_experiment",        # readable prefix of the folder name
+    name_params={"size": 8},                # what tells it apart from sibling experiments
+    run_tag=shard.run_tag,                  # shared by every shard (and grid point) of a run
 )
+# -> ./results/<run_tag>/my_experiment_FVQE_size8/
 
-# 2. Execute the benchmark (returns a unified Polars DataFrame)
-df = benchmark.run()
+# Single process: experiment.run(). Sharded (e.g. SLURM array task):
+items = sharding.by_instance(experiment.all_work_items(), shard.shard_id, shard.n_shards)
+df = experiment.run(work_items=items, shard_id=shard.shard_id, n_shards=shard.n_shards)
 
-# 3. Compute and export statistics
-stats = BenchmarkStats(df)
-stats.compute_all(threshold=0.95)
-stats.summary()
+# Once every shard is done: merge runs + every tabular computation output
+merge_experiment("./results/<run_tag>/my_experiment_FVQE_size8")
+```
 
-# Export aggregated metrics to CSV
-stats.to_csv("results/stats.csv", aggregated=True)
+**Names are built from the experiment's parts, never written by hand:**
+
+- *Algorithm labels* (the `algorithm` column): `{class}-{tag values}`, e.g. `FVQE-lehmer`, `IterativeFVQE-miller`. When several configs share a label, the kwargs that differ between them are appended (`FVQE-lehmer-num_shots=100` / `FVQE-lehmer-num_shots=500`). An explicit `name=` is kept as is. Each config (class, runner, tags, init/run kwargs) is stored in the manifest under its label.
+- *Folder*: `{output_dir}/{run_tag}/{experiment_name}_{algorithm classes}_{key}{value}...` (`io.experiment_label`), e.g. `results/20261204-153012/tsp_ifvqe_FVQE+IterativeFVQE_size8/`. All experiments of one run sit side by side under `{output_dir}/{run_tag}/`; `sharding.new_run_tag()` makes a timestamp tag.
+
+Everything of one experiment lives in that folder:
+
+| File | Content |
+| :--- | :--- |
+| `{folder name}.yaml` | Reproducibility manifest (`manifest_path(exp_dir)`): lib version/commit, `algorithms` keyed by label (class, runner, kwargs: shots, max_eval...), runner, metrics, computations, `extra` (e.g. the resolved spec) |
+| `runs-{i}_of_{n}.parquet` | Run records of shard i, one row per run with only per-run columns, keyed by (`algorithm`, `instance_id`, `run_index`), plus `problem_size` and `optimal_cost` for analysis; schema in `experiments/records.py` (`runs-merged.parquet` after merging) |
+| `{name}-{i}_of_{n}.parquet` | Output of computation `name` when it returns a `pl.DataFrame` / `list[dict]` (mergeable) |
+| `{name}-{i}_of_{n}.result.json` | Output of computation `name` when it returns any other value |
+| `{name}-{i}_of_{n}.error.txt` | Traceback when computation `name` raised (the experiment keeps going) |
+
+A computation receives a `ComputationContext` (`work_items`, `instances`, `exp_dir`, `run_tag`, `experiment_name`, `shard_id`, `n_shards`, `output_format`, `optimal_costs`, and `ctx.path(name, ext)` for its own files). Returning `None` writes nothing, which is useful when the callable writes its own files.
+
+Reading results back:
+
+```python
+from quantum_or_lib.experiments import read_merged, read_runs
+
+exp = "./results/<run_tag>/my_experiment_FVQE_size8"
+runs = read_merged(exp)                                  # runs-merged.*
+extra = read_merged(exp, "my_analysis")                  # a computation
+shard = read_runs(f"{exp}/runs-1_of_4.parquet")
 ```
 
 ---
@@ -290,53 +331,39 @@ Because `QCircuit` is a pure IR, you can freely inject any of these runners into
 
 | Runner | Status | Notes |
 | :--- | :--- | :--- |
-| `NumpyFastRunner()` | working | Bare-metal numpy tensor contractions. Hyper-fast for small circuits (<15q) |
+| `NumpyFastRunner()` | working | Bare-metal numpy tensor contractions. Hyper-fast for small circuits |
 | `AerRunner()` | working | Qiskit Aer exact local simulator (fully supports V2 Primitives) |
 | `PennyLaneRunner()` | working | Xanadu's Lightning framework. Creates QNodes on the fly |
 | `MyQlmRunner()` | working | Atos/Eviden myQLM exact statevector simulator |
-| `MatchaRunner()` | disable | Quantum Matcha Tea tensor network (Disabled due to upstream Qiskit 1.0 conflicts) |
+| `MatchaRunner()` | working | Quantum Matcha Tea MPS/TTN tensor network (`ansatz`, `max_bond_dimension`, `device`). Needs qiskit<2, so a separate environment from `ibm` |
 | `IBMRunner(token=...)` | working | Submits to IBM Quantum hardware (Least busy backend by default) |
 
 ---
 
 ## Adding a new backend
 
-To add a new backend, inherit from `BaseRunner` and implement the three core abstract methods. 
-To support lightning-fast variational algorithms (QAOA, VQE), you should also optionally implement the `CompiledCircuit` parametric flow.
+Inherit from `BaseRunner` and implement its three abstract methods. They all work on a `CompiledCircuit`: the circuit is translated once and then re-executed with new parameter values, which is what variational algorithms need. `execute()` and `expectation_value()` are provided by the base class on top of them.
 
 ```python
 from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit
 
+
 class CustomRunner(BaseRunner):
-    # --- 1. Core IR Translation ---
-    def _to_backend(self, circuit):
-        # Translate the flat QCircuit IR into the backend's native format
-        ...
-        return native_circuit
-
-    # --- 2. Standard Execution ---
-    def execute(self, circuit, shots) -> dict[str, int]:
-        # Execute and return counts: {"010": 512}
-        ...
-
-    def expectation_value(self, circuit, hamiltonian: list) -> float:
-        # Compute <psi|H|psi> analytically or via shots
-        ...
-
-    # --- 3. Parametric Execution (Optional but highly recommended) ---
     def compile(self, circuit) -> CompiledCircuit:
-        # Pre-transpile the symbolic circuit ONCE
+        flat = self._prepare(circuit)          # flatten boxes, validate
+        native = ...                           # translate the IR ONCE (symbols kept)
+        return CompiledCircuit(native=native, param_map=...)
+
+    def execute_compiled(self, compiled, params: dict, shots: int) -> dict[str, int]:
+        # bind params ({"theta_0": 0.3, ...}) and sample -> {"010": 512, ...}
         ...
-        return CompiledCircuit(native=native_circuit, param_map=...)
-        
-    def execute_compiled(self, compiled, params: dict, shots) -> dict[str, int]:
-        # Bind parameters to the native circuit and run
-        ...
-        
+
     def expectation_value_compiled(self, compiled, params: dict, hamiltonian: list) -> float:
-        # Evaluate energy without recompiling the circuit
+        # <psi|H|psi>, hamiltonian = [(coeff, "ZZI"), ...]
         ...
 ```
+
+Helpers available on `BaseRunner`: `_prepare`, `_check_qubit_limit`, `_check_concrete`, `_resolve_numeric_param`.
 
 ---
 

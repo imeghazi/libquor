@@ -1,3 +1,9 @@
+"""
+quantum_or_lib/algorithms/optimizers/gradient_descent.py
+
+Plain gradient descent with an injectable gradient estimator.
+"""
+
 from ._base import BaseOptimizer
 
 

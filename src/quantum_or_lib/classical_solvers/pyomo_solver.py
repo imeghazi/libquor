@@ -1,7 +1,12 @@
-# quantum_or_lib/classical_solvers/pyomo_solver.py
+"""
+quantum_or_lib/classical_solvers/pyomo_solver.py
+
+ILP solver backed by Pyomo (HiGHS, CBC, GLPK, Gurobi, SCIP...).
+"""
 
 from quantum_or_lib.classical_solvers._base import BaseILPSolver
 from quantum_or_lib.core.output import OutputLevel
+from quantum_or_lib.utils.optional import require
 
 
 class PyomoSolver(BaseILPSolver):
@@ -32,15 +37,27 @@ class PyomoSolver(BaseILPSolver):
     }
 
     def __init__(self, solver_name: str = "appsi_highs", solver=None, time_limit=None):
+        """Store the solver configuration; see the class docstring for the arguments."""
         self._solver_name = solver_name
         self._solver_instance = solver
         self._time_limit = time_limit
 
     def solve(self, model, output_level: OutputLevel = OutputLevel.COMPACT) -> dict:
-        try:
-            import pyomo.environ as pyo
-        except ImportError:
-            raise ImportError("pyomo is required. Install with: pip install pyomo")
+        """
+        Solve a Pyomo model.
+
+        Args:
+            model:        pyomo ConcreteModel, as returned by the problem's get_ilp_model().
+            output_level: console verbosity (VERBOSE/DEBUG also show solver output).
+
+        Returns:
+            Dict with 'status', 'objective', 'variables' and 'solve_time'
+            (see BaseILPSolver.solve).
+
+        Raises:
+            ImportError: if pyomo is not installed.
+        """
+        pyo = require("pyomo.environ", "ilp", feature="PyomoSolver")
         import time
 
         show_verbose = output_level != OutputLevel.COMPACT
@@ -90,11 +107,10 @@ class PyomoSolver(BaseILPSolver):
 
     def _standardize_status(self, results, pyo) -> str:
         """
-        Maps Pyomo's TerminationCondition to the same status strings
-        PuLPSolver produced (pulp.LpStatus values: "Optimal", "Infeasible",
-        "Unbounded", "Undefined", "Not Solved"), so downstream code
-        checking result["status"] == "Optimal" (e.g. TSPProblem.solve_ilp's
-        is_opt) keeps working unmodified.
+        Maps Pyomo's TerminationCondition to a small set of canonical status
+        strings ("Optimal", "Infeasible", "Unbounded", "Undefined",
+        "Not Solved"), so downstream code checking result["status"] == "Optimal"
+        (e.g. a problem's solve_ilp is_opt check) keeps working unmodified.
         """
         from pyomo.opt import TerminationCondition as TC
 
@@ -119,11 +135,10 @@ class PyomoSolver(BaseILPSolver):
     def _extract_variables(self, model) -> dict:
         """
         Flattens every active Var component (scalar or indexed) into a
-        {name: value} dict, matching PuLPSolver's `{v.name: v.varValue
-        for v in model.variables()}` — indexed variables get PuLP-style
-        flat names, e.g. "x[0,1]" -> "x_0_1", so decode_ilp_solution()
-        implementations parsing variable names by convention keep working.
-        Values that aren't set (solver didn't converge) come back as None.
+        {name: value} dict. Indexed variables get flat names, e.g.
+        "x[0,1]" -> "x_0_1", so decode_ilp_solution() implementations parsing
+        variable names by convention keep working. Values that aren't set (the
+        solver didn't converge) come back as None.
         """
         import pyomo.environ as pyo
 

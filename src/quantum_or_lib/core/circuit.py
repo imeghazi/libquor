@@ -7,7 +7,9 @@ Design:
     - Qubits and classical bits are flat integers internally.
     - Registers are metadata used by compilers to reconstruct named registers.
     - All angles are in RADIANS.
-    - Parameters can be floats or symbolic strings (for pre-transpiled variational circuits).
+    - Angles are floats or Parameter expressions (symbolic, bound at execution
+      time). A str "name" or a (name, factor) tuple is accepted and converted
+      to Parameter(name) / Parameter(name) * factor.
     - Two instruction types:
         Instruction    — a primitive gate (h, cx, rz, ...)
         BoxInstruction — a named subcircuit block (for display / hierarchical composition)
@@ -68,6 +70,39 @@ class RegisterInfo:
 
 
 # ---------------------------------------------------------------------------
+# Angle normalisation
+# ---------------------------------------------------------------------------
+
+Angle = float | int | str | tuple | Parameter
+
+
+def _as_param(angle: Angle) -> float | Parameter:
+    """
+    Normalise a gate angle to a float or a Parameter.
+
+    Args:
+        angle: number, Parameter, symbol name "theta", or (name, factor) tuple.
+
+    Returns:
+        float for numbers, Parameter otherwise.
+
+    Raises:
+        TypeError: for any other type.
+    """
+    if isinstance(angle, Parameter):
+        return angle
+    if isinstance(angle, bool):
+        raise TypeError("bool is not a valid angle.")
+    if isinstance(angle, (int, float)):
+        return float(angle)
+    if isinstance(angle, str):
+        return Parameter(angle)
+    if isinstance(angle, tuple) and len(angle) == 2 and isinstance(angle[0], str):
+        return Parameter(angle[0]) * angle[1]
+    raise TypeError(f"Unsupported angle type: {type(angle).__name__}.")
+
+
+# ---------------------------------------------------------------------------
 # QCircuit
 # ---------------------------------------------------------------------------
 
@@ -84,7 +119,7 @@ class QCircuit:
 
         qc.h(q[0])
         qc.cx(q[0], q[1])
-        qc.ry("theta_0", q[2])             # symbolic parameter
+        qc.ry(Parameter("theta_0"), q[2])  # symbolic parameter ("theta_0" also works)
         qc.measure_all(q, c)
 
         bound = qc.bind({"theta_0": 0.785})  # returns new circuit, concrete params
@@ -172,21 +207,21 @@ class QCircuit:
         """Pauli-Z gate."""
         self._instructions.append(Instruction("z", (qubit,)))
 
-    def rx(self, angle: Parameter, qubit: int):
-        """RX rotation. angle in RADIANS or symbolic string."""
-        self._instructions.append(Instruction("rx", (qubit,), (angle,)))
+    def rx(self, angle: Angle, qubit: int):
+        """RX rotation. angle in RADIANS, or symbolic (Parameter / name)."""
+        self._instructions.append(Instruction("rx", (qubit,), (_as_param(angle),)))
 
-    def ry(self, angle: Parameter, qubit: int):
-        """RY rotation. angle in RADIANS or symbolic string."""
-        self._instructions.append(Instruction("ry", (qubit,), (angle,)))
+    def ry(self, angle: Angle, qubit: int):
+        """RY rotation. angle in RADIANS, or symbolic (Parameter / name)."""
+        self._instructions.append(Instruction("ry", (qubit,), (_as_param(angle),)))
 
-    def rz(self, angle: Parameter, qubit: int):
-        """RZ rotation. angle in RADIANS or symbolic string."""
-        self._instructions.append(Instruction("rz", (qubit,), (angle,)))
+    def rz(self, angle: Angle, qubit: int):
+        """RZ rotation. angle in RADIANS, or symbolic (Parameter / name)."""
+        self._instructions.append(Instruction("rz", (qubit,), (_as_param(angle),)))
 
-    def p(self, angle: Parameter, qubit: int):
-        """Phase gate P(θ) = diag(1, e^iθ). angle in RADIANS or symbolic string."""
-        self._instructions.append(Instruction("p", (qubit,), (angle,)))
+    def p(self, angle: Angle, qubit: int):
+        """Phase gate P(θ) = diag(1, e^iθ). angle in RADIANS, or symbolic (Parameter / name)."""
+        self._instructions.append(Instruction("p", (qubit,), (_as_param(angle),)))
 
     # ------------------------------------------------------------------
     # Two-qubit gates
@@ -196,9 +231,9 @@ class QCircuit:
         """Controlled-X (CNOT) gate."""
         self._instructions.append(Instruction("cx", (control, target)))
 
-    def cp(self, angle: Parameter, control: int, target: int):
-        """Controlled-Phase gate. angle in RADIANS or symbolic string."""
-        self._instructions.append(Instruction("cp", (control, target), (angle,)))
+    def cp(self, angle: Angle, control: int, target: int):
+        """Controlled-Phase gate. angle in RADIANS, or symbolic (Parameter / name)."""
+        self._instructions.append(Instruction("cp", (control, target), (_as_param(angle),)))
 
     def swap(self, a: int, b: int):
         """SWAP gate."""
@@ -255,8 +290,35 @@ class QCircuit:
         self._instructions.append(Instruction("barrier", targets))
 
     def measure(self, qubit: int, clbit: int):
-        """Measure a single qubit into a classical bit."""
+        """
+        Measure a single qubit into a classical bit.
+
+        Raises:
+            ValueError: if the qubit or classical bit index is out of range
+                        (see ensure_clbits to allocate classical bits).
+        """
+        if not 0 <= qubit < self._num_qubits:
+            raise ValueError(
+                f"Qubit index {qubit} out of range (circuit has {self._num_qubits} qubits)."
+            )
+        if not 0 <= clbit < self._num_clbits:
+            raise ValueError(
+                f"Classical bit index {clbit} out of range "
+                f"(circuit has {self._num_clbits} clbits)."
+            )
         self._instructions.append(Instruction("measure", (qubit,), (), (clbit,)))
+
+    def ensure_clbits(self, n: int) -> None:
+        """
+        Grow the classical register to at least n bits (never shrinks).
+
+        Used by algorithms before measuring, so state preparations do not
+        need to allocate classical bits themselves.
+
+        Args:
+            n: minimum number of classical bits.
+        """
+        self._num_clbits = max(self._num_clbits, n)
 
     def measure_all(
         self,
@@ -325,8 +387,8 @@ class QCircuit:
                 params |= inst.circuit.parameters()
             else:
                 for p in inst.params:
-                    if isinstance(p, str):
-                        params.add(p)
+                    if isinstance(p, Parameter):
+                        params |= p.symbols()
         return params
 
     def bind(self, values: dict[str, float]) -> "QCircuit":
@@ -348,12 +410,12 @@ class QCircuit:
         bound._num_clbits = self._num_clbits
         bound._registers = list(self._registers)
 
-        def _sub(p: Parameter) -> Parameter:
-            if isinstance(p, str) and p in values:
-                return values[p]
-            elif isinstance(p, tuple) and p[0] in values:
-                return values[p[0]] * p[1]
-            return p
+        def _sub(p):
+            """Bind a Parameter (partially if some symbols are missing); floats become plain floats."""
+            if not isinstance(p, Parameter):
+                return p
+            b = p.bind(values)
+            return float(b) if b.is_concrete() else b
 
         for inst in self._instructions:
             if isinstance(inst, BoxInstruction):
@@ -394,8 +456,18 @@ class QCircuit:
 
         for inst in self._instructions:
             if isinstance(inst, BoxInstruction):
-                sub_flat = inst.circuit.flatten()
-                flat.compose(sub_flat, list(inst.qubits))
+                # Map the subcircuit's local qubit i onto parent qubit qubits[i];
+                # clbits are shared with the parent unchanged.
+                mapping = inst.qubits
+                for sub in inst.circuit.flatten()._instructions:
+                    flat._instructions.append(
+                        Instruction(
+                            sub.gate,
+                            tuple(mapping[q] for q in sub.qubits),
+                            sub.params,
+                            sub.clbits,
+                        )
+                    )
             else:
                 flat._instructions.append(inst)
 
@@ -407,10 +479,12 @@ class QCircuit:
 
     @property
     def num_qubits(self) -> int:
+        """Total number of qubits."""
         return self._num_qubits
 
     @property
     def num_clbits(self) -> int:
+        """Total number of classical bits."""
         return self._num_clbits
 
     @property
@@ -446,6 +520,7 @@ class QCircuit:
         return len(self._instructions)
 
     def __repr__(self) -> str:
+        """Short summary: name, qubit/clbit counts, instruction count, free parameters."""
         param_info = f", params={self.parameters()}" if self.parameters() else ""
         return (
             f"QCircuit(name={self.name!r}, "

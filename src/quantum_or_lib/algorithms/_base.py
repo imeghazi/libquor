@@ -59,8 +59,8 @@ class BaseAlgorithm(ABC):
                           OutputLevel.DEBUG    — everything including raw values.
             **kwargs:     algorithm-specific keyword arguments.
         Returns:
-            OptimizationResult with best_bitstring, best_cost, counts,
-            energy_history, and optimal_params populated.
+            OptimizationResult with final_best_bitstring, final_best_cost,
+            final_counts, histories and final_params populated.
         """
 
     @abstractmethod
@@ -148,10 +148,12 @@ class VariationalAlgorithm(BaseAlgorithm):
         last_count = {"n": 0}
 
         def counted_evaluate(theta):
+            """Evaluate theta and count it as one circuit execution."""
             exec_counter["n"] += 1
             return self.evaluate(theta)
 
         def log_callback(theta, result):
+            """Per-iteration optimizer callback: records histories and updates progress output."""
             current = exec_counter["n"]
             n_circuit_executions_history.append(current - last_count["n"])
             last_count["n"] = current

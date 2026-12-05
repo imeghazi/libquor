@@ -1,6 +1,13 @@
+"""
+quantum_or_lib/algorithms/optimizers/bayesian_optimizer.py
+
+Gaussian-process Bayesian optimizer (bayesian-optimization package).
+"""
+
 import numpy as np
 
 from ._base import BaseOptimizer
+from quantum_or_lib.utils.optional import require
 
 
 class BayesianOptimizer(BaseOptimizer):
@@ -27,20 +34,16 @@ class BayesianOptimizer(BaseOptimizer):
         Raises:
             ImportError: if bayesian-optimization is not installed.
         """
-        try:
-            from bayes_opt import BayesianOptimization
-        except ImportError as e:
-            raise ImportError(
-                "BayesianOptimizer requires bayesian-optimization. Install it with: "
-                "pip install quantum_or_lib[bayesian]"
-            ) from e
-        self._BayesianOptimization = BayesianOptimization
+        self._BayesianOptimization = require(
+            "bayes_opt", "bayesian", feature="BayesianOptimizer"
+        ).BayesianOptimization
         self.bounds = bounds
         self.init_points = init_points
         self.bo_kwargs = bo_kwargs
 
     @property
     def num_eval_overhead(self) -> int:
+        """Evaluations spent outside the main loop: init_points random probes + the theta0 probe."""
         return self.init_points + 1  # +1 for the probed theta0 point
 
     def optimize(
@@ -100,6 +103,7 @@ class BayesianOptimizer(BaseOptimizer):
         n_iter_total = max_eval - reserved
 
         def objective(**kwargs):
+            """Map bayes-opt keyword params to theta, evaluate, and return -cost (bayes-opt maximises)."""
             theta = np.array([kwargs[name] for name in names])
             result = evaluator(theta)
             if callback:

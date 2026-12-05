@@ -13,6 +13,7 @@ By default uses ``lightning.qubit``, PennyLane's high-performance C++ simulator.
 
 from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit
 from quantum_or_lib.core.circuit import QCircuit
+from quantum_or_lib.utils.optional import require
 
 
 class PennyLaneRunner(BaseRunner):
@@ -42,13 +43,8 @@ class PennyLaneRunner(BaseRunner):
     """
 
     def __init__(self, device_name: str = "lightning.qubit"):
-        try:
-            import pennylane as qml
-        except ImportError:
-            raise ImportError(
-                "PennyLane is required. "
-                "Install it with: pip install pennylane pennylane-lightning"
-            )
+        """Check PennyLane is available and store the device name; see the class docstring."""
+        require("pennylane", "pennylane", feature="PennyLaneRunner")
 
         print("Backend: PennyLaneRunner")
         print("==================================")
@@ -129,6 +125,7 @@ class PennyLaneRunner(BaseRunner):
 
         @qml.qnode(dev, shots=shots)
         def qnode(kwargs_params):
+            """Replay the gates and return counts on the measured wires."""
             native["apply_gates"](kwargs_params)
             return qml.counts(wires=native["measured_wires"])
 
@@ -173,6 +170,7 @@ class PennyLaneRunner(BaseRunner):
 
         @qml.qnode(dev)
         def expval_qnode(kwargs_params):
+            """Replay the gates and return <H>."""
             native["apply_gates"](kwargs_params)
             return qml.expval(H)
 
@@ -198,6 +196,7 @@ class PennyLaneRunner(BaseRunner):
         instructions = flat_circuit.instructions
 
         def apply_gates(params: dict):
+            """Apply every gate of the captured circuit, resolving parameters from params."""
             for inst in instructions:
                 if inst.gate in ("measure", "barrier"):
                     continue
@@ -231,7 +230,8 @@ class PennyLaneRunner(BaseRunner):
                 elif gate == "ccx":
                     qml.Toffoli(wires=q_args)
                 elif gate == "mcx":
-                    qml.MultiControlledX(wires=q_args)
+                    controls, target = self._mcx_wires(inst)
+                    qml.MultiControlledX(wires=controls + [target])
                 elif gate == "cswap":
                     qml.CSWAP(wires=q_args)
 

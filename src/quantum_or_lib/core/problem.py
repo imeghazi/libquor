@@ -57,7 +57,7 @@ class QuantumOptimizationProblem(ABC):
         """
         Stable string identifier for this instance.
 
-        Benchmark uses this to group runs, cache ILP ground truth once per
+        Experiment uses this to group runs, cache ILP ground truth once per
         instance, and name shards. Defaults to a random id if none was set
         at construction — override via generate_instance()/from_file() to
         get reproducible ids (e.g. derived from a seed or filename) instead.
@@ -66,6 +66,7 @@ class QuantumOptimizationProblem(ABC):
 
     @instance_id.setter
     def instance_id(self, value: str):
+        """Set the instance identifier."""
         self._instance_id = value
 
     @property
@@ -110,8 +111,11 @@ class QuantumOptimizationProblem(ABC):
         This serves as the classical ground truth to benchmark quantum algorithms.
 
         Returns:
-            A dictionary containing the exact solution, the optimal cost,
-            and execution metrics.
+            Dict with at least:
+                "solution": the optimal solution, in the same form as
+                            decode() returns (tour, cover bitstring...).
+                "cost":     its cost.
+            plus any problem-specific keys (solve time, aliases...).
         """
 
     def format_solution(self, decoded) -> str:
@@ -128,11 +132,15 @@ class QuantumOptimizationProblem(ABC):
         return str(decoded)
 
     @abstractmethod
-    def draw_solution(self, solution: str):
-        """_summary_
+    def draw_solution(self, solution, filepath: str, optimal_solution=None):
+        """
+        Draws a decoded solution to an image file.
 
         Args:
-            solution (str): _description_
+            solution:         decoded solution (as returned by decode()).
+            filepath:         output image path; folders are created.
+            optimal_solution: optional optimal solution to show alongside
+                              (solve_exactly()["solution"]).
         """
 
     @abstractmethod
@@ -207,6 +215,18 @@ class QuantumOptimizationProblem(ABC):
 
     @classmethod
     def from_directory(cls, dirpath: str, **kwargs) -> list:
+        """
+        Load every file of a directory with from_file().
+
+        Files that from_file() cannot load are skipped silently.
+
+        Args:
+            dirpath:  directory to scan (non-recursive, sorted by name).
+            **kwargs: forwarded to from_file().
+
+        Returns:
+            List of loaded problem instances.
+        """
         import os
 
         instances = []

@@ -1,5 +1,10 @@
+"""
+quantum_or_lib/algorithms/optimizers/f_natural_gradient.py
+
+Filtered natural-gradient optimizer used by FVQE (Amaro et al., 2022).
+"""
+
 import math
-import numpy as np
 from ._base import BaseOptimizer
 
 

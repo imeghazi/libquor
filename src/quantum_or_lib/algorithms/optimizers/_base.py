@@ -1,3 +1,9 @@
+"""
+quantum_or_lib/algorithms/optimizers/_base.py
+
+BaseOptimizer — interface every parameter optimizer implements.
+"""
+
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 
@@ -73,7 +79,7 @@ class BaseOptimizer(ABC):
 
     def config_repr(self) -> str:
         """
-        Stable string representation used to build the benchmark config_id
+        Stable string representation used to build the experiment config_id
         hash. Override to include hyperparameters that should distinguish
         two runs (e.g. learning rate, method name).
 

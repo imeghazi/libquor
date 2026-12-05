@@ -4,13 +4,14 @@ quantum_or_lib/algorithms/
 Quantum optimisation algorithms.
 
 Available algorithms:
-    Grover  — amplitude amplification / quantum minimum finding
+    QMF     — Quantum Minimum Finding (Dürr-Hoyer, Grover-based)
     QAOA    — Quantum Approximate Optimisation Algorithm
     VQE     — Variational Quantum Eigensolver
     FVQE    — Filtering Variational Quantum Eigensolver
 
 All algorithms return an OptimizationResult containing:
-    best_bitstring, best_cost, counts, energy_history, optimal_params
+    final_best_bitstring, final_best_cost, final_counts, histories,
+    final_params, extra
 """
 
 from quantum_or_lib.algorithms.qmf import QMF

@@ -9,6 +9,7 @@ compute expectation values. Fully supports parametric compilation for VQE/QAOA.
 
 from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit
 from quantum_or_lib.core.circuit import QCircuit
+from quantum_or_lib.utils.optional import require
 
 
 class MyQlmRunner(BaseRunner):
@@ -34,14 +35,8 @@ class MyQlmRunner(BaseRunner):
     """
 
     def __init__(self, qpu_name: str = "PyLinalg"):
-        try:
-            import qat.lang.AQASM as qlm
-            from qat.qpus import get_default_qpu
-        except ImportError:
-            raise ImportError(
-                "myQLM is required for MyQlmRunner. "
-                "Install it with: pip install .[myqlm]"
-            )
+        """Initialise the QPU; see the class docstring for the arguments."""
+        require("qat.lang.AQASM", "myqlm", feature="MyQlmRunner")
 
         print("Backend: MyQlmRunner")
         print("==================================")
@@ -134,7 +129,17 @@ class MyQlmRunner(BaseRunner):
             elif gate == "measure":
                 c_args = [creg[i] for i in inst.clbits]
                 prog.measure(q_args, c_args)
-            # mcx: not natively supported by myQLM — decompose upstream via QCircuit.
+            elif gate == "mcx":
+                controls, target = self._mcx_wires(inst)
+                prog.apply(
+                    qlm.X.ctrl(len(controls)),
+                    *[qreg[i] for i in controls],
+                    qreg[target],
+                )
+            elif gate == "barrier":
+                pass
+            else:
+                raise ValueError(f"MyQlmRunner: unsupported gate '{gate}'.")
 
         return CompiledCircuit(native=prog.to_circ(), param_map=param_map)
 
@@ -168,7 +173,7 @@ class MyQlmRunner(BaseRunner):
 
         bound_circ = compiled.native.bind_variables(params)
         result = self.qpu.submit(bound_circ.to_job(nbshots=shots))
-        return self._parse_counts(result, compiled.native.nbqbits)
+        return self._parse_counts(result, compiled.native.nbqbits, shots)
 
     def expectation_value_compiled(
         self,
@@ -208,16 +213,19 @@ class MyQlmRunner(BaseRunner):
         result = self.qpu.submit(bound_circ.to_job(job_type="OBS", observable=obs))
         return float(result.value)
 
-    def _parse_counts(self, result, num_qubits: int) -> dict[str, int]:
+    def _parse_counts(self, result, num_qubits: int, shots: int) -> dict[str, int]:
         """
         Convert myQLM result samples into standard bitstring counts.
 
-        Bit order is reversed to match the QCircuit convention
-        (qubit 0 = leftmost bit).
+        myQLM aggregates shots into one sample per state with an empirical
+        ``probability``; counts are recovered as round(probability * shots).
+        myQLM already prints qubit 0 as the leftmost bit, which matches the
+        QCircuit convention, so no reversal is applied.
 
         Args:
             result:     myQLM job result object.
             num_qubits: total number of qubits, used for zero-padding.
+            shots:      number of shots the job was submitted with.
 
         Returns:
             Dict mapping bitstring → count.
@@ -225,6 +233,8 @@ class MyQlmRunner(BaseRunner):
         counts = {}
         for sample in result:
             state_str = str(sample.state).replace("|", "").replace(">", "")
-            state_str = state_str.zfill(num_qubits)[::-1]
-            counts[state_str] = int(sample.count) if hasattr(sample, "count") else 1
+            state_str = state_str.zfill(num_qubits)
+            n = int(round(sample.probability * shots))
+            if n > 0:
+                counts[state_str] = counts.get(state_str, 0) + n
         return counts

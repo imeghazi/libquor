@@ -48,6 +48,7 @@ class OptimizationResult:
     extra: dict = field(default_factory=dict)
 
     def __repr__(self):
+        """Compact summary: best cost/bitstring, iteration count, params shape."""
         n_iter = len(self.histories.get("energy_history", []))
         params = (
             f"final_params=array(shape={self.final_params.shape})"
@@ -56,9 +57,9 @@ class OptimizationResult:
         )
         return (
             f"OptimizationResult(\n"
-            f"  final_best_bitstring = '{self.best_bitstring}'\n"
-            f"  final_best_cost      = {self.best_cost}\n"
-            f"  final_counts         = {{{len(self.counts)} entries}}\n"
+            f"  final_best_bitstring = '{self.final_best_bitstring}'\n"
+            f"  final_best_cost      = {self.final_best_cost}\n"
+            f"  final_counts         = {{{len(self.final_counts or {})} entries}}\n"
             f"  histories      = {{{', '.join(self.histories.keys())}}} [{n_iter} iterations]\n"
             f"  {params}\n"
             f")"
@@ -75,16 +76,15 @@ class OptimizationResult:
         row_data["time"] = now.strftime("%H:%M:%S")
         row_data["timestamp"] = now.timestamp()
 
-        row_data["best_bitstring"] = self.best_bitstring
-        row_data["best_cost"] = float(self.best_cost)
-        row_data["counts"] = json.dumps(self.counts)
+        row_data["final_best_bitstring"] = self.final_best_bitstring
+        row_data["final_best_cost"] = float(self.final_best_cost)
+        row_data["final_counts"] = json.dumps(self.final_counts)
         for key, values in self.histories.items():
             row_data[key] = json.dumps(values)
 
-        if self.optimal_params is not None:
-            row_data["optimal_params"] = json.dumps(self.optimal_params.tolist())
-        else:
-            row_data["optimal_params"] = json.dumps(None)
+        row_data["final_params"] = json.dumps(
+            None if self.final_params is None else np.asarray(self.final_params).tolist()
+        )
 
         file_exists = os.path.isfile(filepath)
         with open(filepath, mode="a", newline="", encoding="utf-8") as f:

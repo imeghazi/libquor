@@ -4,7 +4,7 @@ quantum_or_lib/core/mixins/ilp.py
 Interface mixin for problems solvable via Integer Linear Programming (ILP).
 
 Inherit alongside QuantumOptimizationProblem to declare support
-for classical exact solvers (e.g., using Pyomo, PuLP, Gurobi, or SCIP).
+for classical exact solvers (e.g., using Pyomo, Gurobi, or SCIP).
 
 Example:
 

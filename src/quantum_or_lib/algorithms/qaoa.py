@@ -79,6 +79,7 @@ class QAOA(VariationalAlgorithm):
         return EvalResult(cost=float(energy))
 
     def _param_bindings(self, theta: np.ndarray) -> dict:
+        """Map a flat theta = [gammas..., betas...] to {'gamma_i': ..., 'beta_i': ...}."""
         p = self._p
         return {f"gamma_{i}": float(theta[i]) for i in range(p)} | {
             f"beta_{i}": float(theta[p + i]) for i in range(p)
@@ -111,7 +112,7 @@ class QAOA(VariationalAlgorithm):
                             steps. Used for progress bar when set.
             optimizer:      BaseOptimizer instance.
                             Defaults to the instance's optimizer.
-            output_level:   OutputLevel.SILENT  — no output (benchmarks).
+            output_level:   OutputLevel.SILENT  — no output (experiments).
                             OutputLevel.COMPACT — progress bar only (default).
                             OutputLevel.VERBOSE — progress bar + energy per call.
                             OutputLevel.DEBUG   — verbose + gamma, beta, Hamiltonian.
@@ -124,8 +125,8 @@ class QAOA(VariationalAlgorithm):
                             is allowed to trigger. Ignored if `tol` is None.
 
         Returns:
-            OptimizationResult with best_bitstring, best_cost, counts,
-            histories, optimal_params.
+            OptimizationResult with final_best_bitstring, final_best_cost,
+            final_counts, histories, final_params.
 
         Raises:
             ValueError: if p, num_shots, or max_eval are not positive.
@@ -220,10 +221,10 @@ class QAOA(VariationalAlgorithm):
             print(f"{'─' * 50}\n")
 
         return OptimizationResult(
-            best_bitstring=best_bitstring,
-            best_cost=best_cost,
-            counts=counts,
-            optimal_params=optimal_params,
+            final_best_bitstring=best_bitstring,
+            final_best_cost=best_cost,
+            final_counts=counts,
+            final_params=optimal_params,
             histories=histories,
         )
 
@@ -251,12 +252,21 @@ class QAOA(VariationalAlgorithm):
 
         if with_measurements:
             n = self.problem.num_decision_qubits
-            for q in range(n):
-                qc.measure(q, q)
+            qc.ensure_clbits(n)
+            qc.measure_all(qubits=range(n), clbits=range(n))
 
         return qc
 
     def _apply_cost_unitary(self, qc: QCircuit, hamiltonian: list, gamma: Parameter):
+        """
+        Append exp(-i gamma H_C) for the Z-only terms of the cost Hamiltonian.
+
+        Args:
+            qc:          circuit modified in place.
+            hamiltonian: list of (coefficient, pauli_string); terms with 1 to 3 Z's
+                         are applied, other terms are ignored.
+            gamma:       cost angle (symbolic or numeric).
+        """
         from quantum_or_lib.primitives.phase import z_i
 
         for coeff, pauli_str in hamiltonian:
@@ -265,6 +275,14 @@ class QAOA(VariationalAlgorithm):
                 z_i(qc, coeff, gamma, 1.0, *z_qubits)
 
     def _apply_mixer_unitary(self, qc: QCircuit, mixer: list, beta: Parameter):
+        """
+        Append exp(-i beta H_M) for an X-only mixer: RX(2 * beta * coeff) per X.
+
+        Args:
+            qc:    circuit modified in place.
+            mixer: list of (coefficient, pauli_string).
+            beta:  mixer angle (symbolic or numeric).
+        """
         for coeff, pauli_str in mixer:
             for q in [i for i, p in enumerate(pauli_str) if p == "X"]:
                 qc.rx(beta * (2.0 * coeff), q)

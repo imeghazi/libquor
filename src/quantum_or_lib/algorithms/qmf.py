@@ -86,18 +86,19 @@ class QMF(BaseAlgorithm):
                                feasible states.
             num_shots:         number of measurement shots per circuit execution.
             state_prep:        optional callable returning a state preparation
-                               QCircuit. Defaults to problem.get_state_preparation().
+                               QCircuit. Defaults to problem.get_qmf_state_preparation().
             output_level:      OutputLevel.COMPACT  — progress bar only (default).
                                OutputLevel.VERBOSE  — progress bar + iteration details.
                                OutputLevel.DEBUG    — verbose + raw counts and circuit info.
 
         Returns:
             OptimizationResult with:
-                best_bitstring:  best feasible solution found.
-                best_cost:       cost of best_bitstring.
-                counts:          measurement counts from the last improving run.
-                energy_history:  best cost recorded each time an improvement was found.
-                optimal_params:  None (Grover has no continuous parameters).
+                final_best_bitstring: best feasible solution found.
+                final_best_cost:      cost of final_best_bitstring.
+                final_counts:         measurement counts from the last improving run.
+                histories:            {"energy_history": best cost recorded each
+                                      time an improvement was found}.
+                final_params:         None (Grover has no continuous parameters).
 
         Raises:
             ValueError: if num_shots <= 0.
@@ -109,7 +110,7 @@ class QMF(BaseAlgorithm):
         show_debug = output_level == OutputLevel.DEBUG
 
         if state_prep is None:
-            state_prep = self.problem.get_grover_state_preparation
+            state_prep = self.problem.get_qmf_state_preparation
 
         n = self.problem.num_decision_qubits
         inner_budget = math.floor(math.sqrt(2**n))
@@ -199,11 +200,11 @@ class QMF(BaseAlgorithm):
         print(f"{'─' * 50}\n")
 
         return OptimizationResult(
-            best_bitstring=best if best is not None else "",
-            best_cost=best_cost,
-            counts=best_counts,
-            energy_history=energy_history,
-            optimal_params=None,
+            final_best_bitstring=best if best is not None else "",
+            final_best_cost=best_cost,
+            final_counts=best_counts,
+            histories={"energy_history": energy_history},
+            final_params=None,
         )
 
     def _build_grover_circuit(self, state_prep, threshold, k: int) -> QCircuit:
@@ -235,6 +236,7 @@ class QMF(BaseAlgorithm):
             qc.append(oracle, list(range(total_qubits)))
             self._apply_diffuser(qc, decision_qubits, ancillas)
 
+        qc.ensure_clbits(decision_qubits)
         qc.measure_all(
             list(range(decision_qubits)),
             list(range(decision_qubits)),
@@ -266,6 +268,18 @@ class QMF(BaseAlgorithm):
             qc.h(i)
 
     def build_circuit(self, threshold, k: int, state_prep=None) -> QCircuit:
+        """
+        Public helper: build the Grover circuit for a threshold and k iterations.
+
+        Args:
+            threshold:  oracle threshold (marks states with cost below it).
+            k:          number of Grover iterations.
+            state_prep: state preparation callable. Defaults to the problem's
+                        get_qmf_state_preparation.
+
+        Returns:
+            The QCircuit.
+        """
         if state_prep is None:
-            state_prep = self.problem.get_grover_state_preparation
+            state_prep = self.problem.get_qmf_state_preparation
         return self._build_grover_circuit(state_prep, threshold, k)

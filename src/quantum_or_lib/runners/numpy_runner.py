@@ -1,3 +1,9 @@
+"""
+quantum_or_lib/runners/numpy_runner.py
+
+NumpyFastRunner — bare-metal numpy statevector simulator for small circuits.
+"""
+
 import numpy as np
 
 from quantum_or_lib.core.circuit import QCircuit
@@ -12,20 +18,49 @@ class NumpyFastRunner(BaseRunner):
     """
 
     def __init__(self):
+        """No configuration: the simulator is pure numpy."""
         print("Backend: NumpyFastRunner")
         print("==================================")
 
     def compile(self, circuit: QCircuit) -> CompiledCircuit:
+        """
+        Flatten the circuit and validate it for numpy simulation.
+
+        Args:
+            circuit: QCircuit (may contain symbolic parameters).
+
+        Returns:
+            CompiledCircuit whose native form is the flattened QCircuit.
+
+        Raises:
+            ValueError: if an entangling circuit exceeds 31 qubits.
+
+        Symbolic parameters are kept and resolved at execute_compiled() time;
+        a symbol missing from `params` raises TypeError there.
+        """
         flat = self._prepare(circuit)
         if not self._is_product_state(flat):
             self._check_qubit_limit(flat, max_qubits=31)
-        self._check_concrete(flat)
         param_map = {p: p for p in circuit.parameters()}
         return CompiledCircuit(native=flat, param_map=param_map)
 
     def execute_compiled(
         self, compiled: CompiledCircuit, params: dict[str, float], shots: int
     ) -> dict[str, int]:
+        """
+        Sample a compiled circuit.
+
+        Product-state circuits (no multi-qubit gate) are sampled qubit by qubit;
+        others go through the full statevector.
+
+        Args:
+            compiled: result of compile().
+            params:   values for the circuit's symbolic parameters.
+            shots:    number of samples.
+
+        Returns:
+            Counts {bitstring: occurrences}.
+        """
         if self._is_product_state(compiled.native):
             return self._simulate_density(compiled.native, shots, params)
         else:
@@ -37,6 +72,16 @@ class NumpyFastRunner(BaseRunner):
     # ------------------------------------------------------------------
 
     def _simulate_statevector(self, flat_circuit: QCircuit, params: dict[str, float]):
+        """
+        Apply every gate to |0...0> as tensor contractions.
+
+        Args:
+            flat_circuit: flattened circuit.
+            params:       symbolic parameter values.
+
+        Returns:
+            The statevector as a complex tensor of shape [2] * num_qubits.
+        """
         num_qubits = flat_circuit.num_qubits
         state = np.zeros([2] * num_qubits, dtype=np.complex128)
         state.ravel()[0] = 1.0
@@ -123,8 +168,7 @@ class NumpyFastRunner(BaseRunner):
                 )
 
             elif inst.gate == "mcx":
-                controls = inst.qubits[:-1]
-                target = inst.qubits[-1]
+                controls, target = self._mcx_wires(inst)
                 state = self._apply_multicontrolled_x(
                     controls,
                     target,
@@ -293,12 +337,27 @@ class NumpyFastRunner(BaseRunner):
         }
 
     def expectation_value(self, circuit: QCircuit, hamiltonian: list) -> float:
+        """Exact <psi|H|psi> for a concrete circuit (compiles then evaluates)."""
         compiled = self.compile(circuit)
         return self.expectation_value_compiled(compiled, {}, hamiltonian)
 
     def expectation_value_compiled(
         self, compiled: CompiledCircuit, params: dict[str, float], hamiltonian: list
     ) -> float:
+        """
+        <psi|H|psi> for a compiled circuit.
+
+        Exact from the statevector; product-state circuits are estimated from
+        8192 sampled shots instead.
+
+        Args:
+            compiled:    result of compile().
+            params:      symbolic parameter values.
+            hamiltonian: list of (coefficient, pauli_string).
+
+        Returns:
+            The expectation value.
+        """
         num_qubits = compiled.native.num_qubits
 
         if self._is_product_state(compiled.native):
@@ -328,6 +387,7 @@ class NumpyFastRunner(BaseRunner):
         return exp_val
 
     def _is_product_state(self, flat_circuit: QCircuit):
+        """True if the circuit has no multi-qubit instruction."""
         for inst in flat_circuit.instructions:
             if len(inst.qubits) > 1:
                 return False
@@ -381,6 +441,7 @@ class NumpyFastRunner(BaseRunner):
         return state
 
     def _apply_swap(self, q0, q1, state, num_qubits):
+        """Swap qubits q0 and q1 of the state tensor in place."""
         slices_01 = [slice(None)] * num_qubits
         slices_10 = [slice(None)] * num_qubits
         slices_01[q0], slices_01[q1] = 0, 1

@@ -1,22 +1,81 @@
 """
-quantum_or_lib/benchmarking/sharding.py
+quantum_or_lib/experiments/sharding.py
 
-Pure work-splitting strategies for distributing a Benchmark's work items
-across processes (e.g. SLURM array tasks). No execution or I/O logic here
-— see Benchmark.run() for execution and io.py for output naming.
+Pure work-splitting strategies for distributing an Experiment's work items
+across processes (e.g. SLURM array tasks), plus ShardContext, which reads
+the shard identity from the environment. No execution or I/O logic here
+— see Experiment.run() for execution and io.py for output naming.
 
 Typical usage:
 
-    from quantum_or_lib.benchmarking import Benchmark, sharding
+    from quantum_or_lib.experiments import Experiment, ShardContext, sharding
 
-    benchmark = Benchmark(algorithms=[...], runner=runner, problems=problems, ...)
-    all_items = benchmark.all_work_items()
-
-    shard_id, n_shards = SLURM_ARRAY_TASK_ID, SLURM_ARRAY_TASK_COUNT
-    my_items = sharding.by_instance(all_items, shard_id, n_shards)
-
-    df = benchmark.run(work_items=my_items, shard_id=shard_id, n_shards=n_shards)
+    shard = ShardContext.from_env()          # SLURM array vars, or 0/1 locally
+    experiment = Experiment(..., run_tag=shard.run_tag)
+    my_items = sharding.by_instance(
+        experiment.all_work_items(), shard.shard_id, shard.n_shards
+    )
+    df = experiment.run(
+        work_items=my_items, shard_id=shard.shard_id, n_shards=shard.n_shards
+    )
 """
+
+import os
+from dataclasses import dataclass
+from datetime import datetime
+
+
+@dataclass(frozen=True)
+class ShardContext:
+    """
+    Identity of the current process within a sharded experiment.
+
+    Args:
+        shard_id: index of this shard, in [0, n_shards).
+        n_shards: total number of shards.
+        run_tag:  identifier shared by all shards (SLURM array job id, or a
+                  timestamp when running locally).
+    """
+
+    shard_id: int = 0
+    n_shards: int = 1
+    run_tag: str = ""
+
+    @classmethod
+    def from_env(cls, run_tag: str | None = None) -> "ShardContext":
+        """
+        Build from SLURM array environment variables.
+
+        Reads SLURM_ARRAY_TASK_ID, SLURM_ARRAY_TASK_COUNT and
+        SLURM_ARRAY_JOB_ID; outside SLURM falls back to a single shard and a
+        timestamp tag. An explicit run_tag (or the QOR_RUN_TAG environment
+        variable) takes precedence over both.
+
+        Args:
+            run_tag: optional explicit tag.
+        """
+        tag = (
+            run_tag
+            or os.environ.get("QOR_RUN_TAG")
+            or os.environ.get("SLURM_ARRAY_JOB_ID")
+            or new_run_tag()
+        )
+        return cls(
+            shard_id=int(os.environ.get("SLURM_ARRAY_TASK_ID", 0)),
+            n_shards=int(os.environ.get("SLURM_ARRAY_TASK_COUNT", 1)),
+            run_tag=tag,
+        )
+
+
+def new_run_tag() -> str:
+    """
+    A fresh run tag: the current time, to the second (e.g. "20261204-153012").
+
+    Generate it once per submission and share it with every shard and grid
+    point (e.g. via QOR_RUN_TAG), so they all write under the same
+    {output_dir}/{run_tag}/ folder.
+    """
+    return datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
 def by_instance(items: list, shard_id: int, n_shards: int) -> list:
@@ -34,7 +93,7 @@ def by_instance(items: list, shard_id: int, n_shards: int) -> list:
     across all shards, never once per shard.
 
     Args:
-        items:    full work item list (Benchmark.all_work_items()).
+        items:    full work item list (Experiment.all_work_items()).
         shard_id: index of this shard, in [0, n_shards).
         n_shards: total number of shards.
 
@@ -80,7 +139,7 @@ def round_robin(items: list, shard_id: int, n_shards: int) -> list:
     than the rest that by_instance would badly unbalance shard runtimes.
 
     Args:
-        items:    full work item list (Benchmark.all_work_items()).
+        items:    full work item list (Experiment.all_work_items()).
         shard_id: index of this shard, in [0, n_shards).
         n_shards: total number of shards.
 

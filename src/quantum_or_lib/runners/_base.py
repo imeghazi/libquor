@@ -174,6 +174,18 @@ class BaseRunner(ABC):
 
     # Parameter resolution helpers
 
+    @staticmethod
+    def _mcx_wires(inst) -> tuple[list[int], int]:
+        """
+        Split an mcx instruction into (controls, target).
+
+        QCircuit.mcx stores qubits as controls + (target,) + ancillas, with the
+        number of controls in params[0]; ancillas are dropped here because
+        every backend applies the multi-controlled X natively.
+        """
+        n = int(inst.params[0]) if inst.params else len(inst.qubits) - 1
+        return list(inst.qubits[:n]), inst.qubits[n]
+
     def _resolve_numeric_param(self, p: Any, bound_params: dict[str, float]) -> float:
         """
         Resolve a parameter to a plain float.
@@ -200,6 +212,7 @@ class BaseRunner(ABC):
             )
 
         def traverse(node):
+            """Recursively rebuild a Parameter AST with the backend's own variable type."""
             node_type = type(node).__name__
             if node_type == "_Const":
                 return node.value

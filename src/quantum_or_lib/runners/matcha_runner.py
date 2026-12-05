@@ -14,6 +14,7 @@ from quantum_or_lib.runners._hamiltonian import expectation_from_counts
 from quantum_or_lib.core.circuit import QCircuit
 
 import logging
+from quantum_or_lib.utils.optional import require
 
 logging.getLogger("qtealeaves").setLevel(logging.ERROR)
 
@@ -31,21 +32,20 @@ class MatchaRunner(BaseRunner):
         ansatz: str = "MPS",
         max_bond_dimension: int = 64,
         cut_ratio: float = 1e-6,
-        device: str = "/CPU:1",
+        device: str = "cpu",
     ):
-        raise NotImplementedError(
-            "MatchaRunner is not supported cause of internal issue for now "
-            "(upstream QMatchaTea incompatibility with Qiskit 1.0+)."
-        )
+        """
+        Args:
+            ansatz:             tensor network ansatz, "MPS" or "TTN".
+            max_bond_dimension: maximum bond dimension kept after truncation.
+            cut_ratio:          singular-value cut ratio for truncation.
+            device:             "cpu" or "gpu" (gpu needs cupy).
 
-        try:
-            from qmatchatea import QCConvergenceParameters
-        except ImportError:
-            raise ImportError(
-                "qmatchatea is required for MatchaRunner. "
-                "Install it with: pip install .[matcha]"
-            )
-        print("Backend: MatchRunner")
+        Raises:
+            ImportError: if qmatchatea is not installed (requires qiskit<2).
+        """
+        require("qmatchatea", "matcha", feature="MatchaRunner (needs qiskit<2)")
+        print("Backend: MatchaRunner")
         print("==================================")
 
         self.ansatz = ansatz
@@ -53,14 +53,52 @@ class MatchaRunner(BaseRunner):
         self.cut_ratio = cut_ratio
         self.device = device
         self._conv_params = self._init_convergence_params()
+        self._backend = self._init_backend()
 
     def _init_convergence_params(self):
+        """Build the QMatchaTea convergence parameters (bond dimension, cut ratio)."""
         from qmatchatea import QCConvergenceParameters
 
         return QCConvergenceParameters(
             max_bond_dimension=self.max_bond_dimension,
             cut_ratio=self.cut_ratio,
         )
+
+    def _init_backend(self):
+        """Build the QMatchaTea backend (ansatz and device)."""
+        from qmatchatea import QCBackend
+
+        return QCBackend(ansatz=self.ansatz, device=self.device)
+
+    def _simulate(self, native_qc, shots: int) -> dict[str, int]:
+        """
+        Run a bound Qiskit circuit and return projective-measurement counts.
+
+        Args:
+            native_qc: Qiskit QuantumCircuit with no free parameters.
+            shots:     number of samples.
+
+        Returns:
+            Dict mapping bitstring (qubit 0 leftmost) → count, as plain str/int.
+        """
+        import tempfile
+
+        import qmatchatea as qtea
+        import qtealeaves.observables as obs
+
+        observables = obs.TNObservables()
+        observables += obs.TNObsProjective(num_shots=shots)
+        # qmatchatea writes input/output files; keep them in a private temp
+        # dir instead of ./data (would clash between parallel SLURM tasks).
+        with tempfile.TemporaryDirectory(prefix="qmatchatea-") as tmp:
+            result = qtea.run_simulation(
+                native_qc,
+                convergence_parameters=self._conv_params,
+                observables=observables,
+                backend=self._backend,
+                io_info=qtea.QCIO(inPATH=f"{tmp}/in/", outPATH=f"{tmp}/out/"),
+            )
+            return {str(k): int(v) for k, v in result.measures.items()}
 
     def _to_backend(self, circuit: QCircuit):
         """
@@ -105,13 +143,17 @@ class MatchaRunner(BaseRunner):
                 native_qc.swap(*q_args)
             elif gate == "ccx":
                 native_qc.ccx(*q_args)
-            # TO DO MCX
+            elif gate == "mcx":
+                controls, target = self._mcx_wires(inst)
+                native_qc.mcx(controls, target)
             elif gate == "cswap":
                 native_qc.cswap(*q_args)
             elif gate == "barrier":
                 native_qc.barrier(*q_args)
             elif gate == "measure":
                 native_qc.measure(q_args[0], inst.clbits[0])
+            else:
+                raise ValueError(f"MatchaRunner: unsupported gate '{gate}'.")
 
         return native_qc, param_map
 
@@ -132,26 +174,11 @@ class MatchaRunner(BaseRunner):
         if shots <= 0:
             raise ValueError(f"shots must be positive, got {shots}.")
 
-        import qmatchatea as qtea
-        import qtealeaves.observables as obs
-
-        # Bind parameters
         qiskit_bindings = {
             compiled.param_map[name]: value for name, value in params.items()
         }
         bound_qc = compiled.native.assign_parameters(qiskit_bindings)
-
-        # Setup Observables
-        observables = obs.TNObservables()
-        observables += obs.TNObsProjective(num_shots=shots)
-
-        result = qtea.run_simulation(
-            bound_qc,
-            convergence_parameters=self._conv_params,
-            observables=observables,
-        )
-
-        return result.measures
+        return self._simulate(bound_qc, shots)
 
     def expectation_value_compiled(
         self, compiled: CompiledCircuit, params: dict[str, float], hamiltonian: list
@@ -168,22 +195,9 @@ class MatchaRunner(BaseRunner):
         if shots <= 0:
             raise ValueError(f"shots must be positive, got {shots}.")
 
-        import qmatchatea as qtea
-        import qtealeaves.observables as obs
-
         flat_circuit = self._prepare(circuit)
         native_qc, _ = self._to_backend(flat_circuit)
-
-        observables = obs.TNObservables()
-        observables += obs.TNObsProjective(num_shots=shots)
-
-        result = qtea.run_simulation(
-            native_qc,
-            convergence_parameters=self._conv_params,
-            observables=observables,
-        )
-
-        return result.measures
+        return self._simulate(native_qc, shots)
 
     def expectation_value(self, circuit: QCircuit, hamiltonian: list) -> float:
         """Estimates expectation value from counts."""
@@ -192,6 +206,7 @@ class MatchaRunner(BaseRunner):
 
     @property
     def config(self) -> dict:
+        """Runner configuration as a plain dict."""
         return {
             "ansatz": self.ansatz,
             "max_bond_dimension": self.max_bond_dimension,
