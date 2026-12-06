@@ -153,3 +153,39 @@ def round_robin(items: list, shard_id: int, n_shards: int) -> list:
     if not (0 <= shard_id < n_shards):
         raise ValueError(f"shard_id must be in [0, {n_shards}), got {shard_id}.")
     return items[shard_id::n_shards]
+
+
+def by_instance_run(items: list, shard_id: int, n_shards: int) -> list:
+    """
+    One shard per (instance, run index) pair, with every algorithm of that
+    pair: with n_shards = instances x runs, each SLURM task runs a single
+    seed of a single instance. Pairs are distributed round-robin, so any
+    n_shards up to the number of pairs works.
+
+    Paired comparisons stay on one task (same instance, same run index,
+    hence the same Experiment.run_seed-derived seed). Per-instance setup
+    (an ILP/exact optimum) is recomputed by every shard of the instance;
+    prefer a known optimum (opt file, table) with this strategy.
+
+    Args:
+        items:    full work item list (Experiment.all_work_items()).
+        shard_id: index of this shard, in [0, n_shards).
+        n_shards: total number of shards.
+
+    Returns:
+        The subset of items belonging to this shard. Never empty.
+
+    Raises:
+        ValueError: if shard_id is not in [0, n_shards), or n_shards exceeds
+                    the number of (instance, run) pairs.
+    """
+    if not (0 <= shard_id < n_shards):
+        raise ValueError(f"shard_id must be in [0, {n_shards}), got {shard_id}.")
+    pairs = list(dict.fromkeys((item.instance_id, item.run_index) for item in items))
+    if n_shards > len(pairs):
+        raise ValueError(
+            f"n_shards ({n_shards}) exceeds the number of (instance, run) pairs "
+            f"({len(pairs)}). Some shards would receive no work."
+        )
+    mine = set(pairs[shard_id::n_shards])
+    return [item for item in items if (item.instance_id, item.run_index) in mine]

@@ -91,6 +91,12 @@ class VariationalAlgorithm(BaseAlgorithm):
     through the same wrapped `evaluate`.
     """
 
+    #: Keep the measurement counts of every iteration in
+    #: histories["counts_history"]. Large on long runs (one counts dict per
+    #: iteration, held in memory until run() returns); Experiment sets it
+    #: from metrics.counts_history so unrecorded counts are never kept.
+    record_counts_history: bool = True
+
     @abstractmethod
     def evaluate(self, theta: np.ndarray) -> EvalResult:
         """
@@ -140,8 +146,9 @@ class VariationalAlgorithm(BaseAlgorithm):
 
         Returns:
             (optimal_params, histories) where histories is a dict with
-            keys "energy_history", "counts_history", "best_cost_history",
-            "n_circuit_executions_history".
+            keys "energy_history", "best_cost_history",
+            "n_circuit_executions_history" and, if record_counts_history,
+            "counts_history".
         """
         energy_history = []
         counts_history = []
@@ -163,7 +170,8 @@ class VariationalAlgorithm(BaseAlgorithm):
             last_count["n"] = current
 
             energy_history.append(result.cost)
-            counts_history.append(result.counts)
+            if self.record_counts_history:
+                counts_history.append(result.counts)
             best_cost_history.append(result.best_cost)
             pbar.set_postfix(avg=f"{result.cost:.3f}")
             if show_verbose:
@@ -185,8 +193,9 @@ class VariationalAlgorithm(BaseAlgorithm):
 
         histories = {
             "energy_history": energy_history,
-            "counts_history": counts_history,
             "best_cost_history": best_cost_history,
             "n_circuit_executions_history": n_circuit_executions_history,
         }
+        if self.record_counts_history:
+            histories["counts_history"] = counts_history
         return optimal_params, histories

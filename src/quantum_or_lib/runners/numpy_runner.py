@@ -307,16 +307,15 @@ class NumpyFastRunner(BaseRunner):
                 for o, c in zip(outcomes, counts)
             }
         else:
-            num_bytes = (num_qubits + 7) // 8
-            packed = np.packbits(bits.astype(np.uint8), axis=1, bitorder="big")
-            padding = num_bytes * 8 - num_qubits
-            weights = (256 ** np.arange(num_bytes - 1, -1, -1)).astype(object)
-            vals = (packed.astype(object) @ weights) >> padding
-            outcomes, counts = np.unique(vals, return_counts=True)
-            results = {
-                format(int(o), f"0{num_qubits}b"): int(c)
-                for o, c in zip(outcomes, counts)
-            }
+            # Too wide for a uint64: build the bitstrings themselves ('0'/'1'
+            # bytes, one row per shot). Byte-wise sorting of equal-width
+            # binary strings is numeric order, as above. (The previous
+            # big-integer packing computed 256**k in int64, which overflowed
+            # past 8 bytes: every qubit before the last 64 read as 0.)
+            chars = np.ascontiguousarray(bits.astype(np.uint8) + ord("0"))
+            rows = chars.view(f"S{num_qubits}").ravel()
+            outcomes, counts = np.unique(rows, return_counts=True)
+            results = {o.decode("ascii"): int(c) for o, c in zip(outcomes, counts)}
 
         return results
 

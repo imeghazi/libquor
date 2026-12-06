@@ -54,6 +54,20 @@ class FVQEMixin(ABC):
         """
         pass
 
+    def costs(self, bitstrings: list[str]) -> list[float]:
+        """
+        Cost of each bitstring, cost(decode(b)), in order. FVQE calls it once
+        per measured batch. Override with a vectorized version when the
+        problem can do better than one call per bitstring.
+
+        Args:
+            bitstrings: measured bitstrings.
+
+        Returns:
+            Costs in the same order (any sequence of floats).
+        """
+        return [self.cost(self.decode(b)) for b in bitstrings]
+
     def get_filter_order(self) -> int:
         """
         Returns the order of the filter operator applied before optimisation.

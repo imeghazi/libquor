@@ -4,7 +4,6 @@ quantum_or_lib/algorithms/optimizers/f_natural_gradient.py
 Filtered natural-gradient optimizer used by FVQE (Amaro et al., 2022).
 """
 
-import math
 from ._base import BaseOptimizer, PlateauDetector
 
 
@@ -72,15 +71,17 @@ class FilteredNaturalGradient(BaseOptimizer):
             if detector.update(result):
                 break
 
+            # Amaro et al. (2022), with <F> = filtered_F = mean of c^(-tau):
+            #   Eq. (6)  dC/dtheta_j   = -(d<F>/dtheta_j) / (2 sqrt(<F^2>))
+            #   App. B   d2C/dtheta_j2 =  <F> / (4 sqrt(<F^2>))
+            #   Eq. (7)  theta <- theta - eta * dC/dtheta, eta = inverse Hessian
+            #            diagonal (Table 1: "inv. Hess. d.")
+            # sqrt(<F^2>) cancels: theta <- theta + 2 (d<F>/dtheta) / <F>.
             filtered_F = result.extra["filtered_F"]
-            denom = 4 * math.sqrt(filtered_F**2)
-
-            lr = denom / filtered_F
-            grad = (
-                -self.gradient_estimator.estimate(evaluator, theta, key="filtered_F")
-                / denom
+            grad_F = self.gradient_estimator.estimate(
+                evaluator, theta, key="filtered_F"
             )
-            theta = theta - lr * grad
+            theta = theta + 2.0 * grad_F / filtered_F
 
         return theta
 

@@ -68,9 +68,11 @@ class FVQE(VariationalAlgorithm):
         )
         avg_cost, filtered_F = 0.0, 0.0
         best_cost = float("inf")
-        for b, occur in counts.items():
+        bitstrings = list(counts)
+        costs = self.problem.costs(bitstrings)
+        for b, cost in zip(bitstrings, costs):
+            occur = counts[b]
             prob = occur / self._num_shots
-            cost = self.problem.cost(self.problem.decode(b))
             avg_cost += prob * cost
             filtered_F += occur * (cost ** (-self._tau))
             best_cost = min(best_cost, cost)
@@ -122,7 +124,9 @@ class FVQE(VariationalAlgorithm):
         Returns:
             OptimizationResult with the best bitstring/cost, final counts, final
             params and per-iteration histories. extra["stop_reason"] is
-            "plateau" if the plateau check stopped the loop, else "max_eval".
+            "plateau" if the plateau check stopped the loop, else "max_eval";
+            extra["n_samples"] (= extra["n_cost_evals"]) is num_shots times
+            the number of batches sampled, the final evaluation included.
 
         Raises:
             ValueError: if p, max_eval or num_shots is not positive.
@@ -200,6 +204,7 @@ class FVQE(VariationalAlgorithm):
         pbar.close()
 
         final = self.evaluate(final_params)
+        n_samples = num_shots * (sum(histories["n_circuit_executions_history"]) + 1)
         final_best_bitstring = min(
             final.counts, key=lambda b: self.problem.cost(self.problem.decode(b))
         )
@@ -222,7 +227,11 @@ class FVQE(VariationalAlgorithm):
                     "plateau"
                     if len(histories["energy_history"]) < max_eval
                     else "max_eval"
-                )
+                ),
+                # Every batch sampled, the final evaluation included; each
+                # shot counts as one cost evaluation.
+                "n_samples": n_samples,
+                "n_cost_evals": n_samples,
             },
         )
 

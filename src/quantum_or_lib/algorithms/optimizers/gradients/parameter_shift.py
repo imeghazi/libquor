@@ -29,7 +29,8 @@ class ParameterShift(BaseGradientEstimator):
         """
         Estimates the gradient via the shift rule: for each parameter,
         evaluates the objective at theta_i ± pi/2 and takes half the
-        difference.
+        difference, d/dtheta_i f = (f(theta_i + pi/2) - f(theta_i - pi/2)) / 2
+        (exact for generators with eigenvalues ±1/2, e.g. RY(theta)).
 
         Args:
             evaluator: callable(theta) -> EvalResult.
@@ -44,5 +45,7 @@ class ParameterShift(BaseGradientEstimator):
             t_plus, t_minus = theta.copy(), theta.copy()
             t_plus[i] += math.pi / 2
             t_minus[i] -= math.pi / 2
-            grad[i] = _value(evaluator(t_plus), key) - _value(evaluator(t_minus), key)
+            grad[i] = 0.5 * (
+                _value(evaluator(t_plus), key) - _value(evaluator(t_minus), key)
+            )
         return grad

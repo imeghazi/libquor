@@ -40,11 +40,6 @@ def test_finite_difference_on_extra_key():
     assert np.allclose(g, np.cos(THETA), atol=1e-6)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG ParameterShift: returns f(t+pi/2) - f(t-pi/2) without the 1/2 "
-    "factor, i.e. twice the gradient of rotation-gate circuits",
-)
 def test_parameter_shift_is_exact_for_rotation_landscape():
     f = Counter([0.5, 0.0, -0.4])
     g = ParameterShift().estimate(f, THETA.copy())
