@@ -117,6 +117,7 @@ class VariationalAlgorithm(BaseAlgorithm):
         show_verbose: bool,
         show_debug: bool,
         extra_log: Callable | None = None,
+        plateau: str = "energy",
     ) -> tuple[np.ndarray, dict]:
         """
         Runs the shared optimizer loop, wrapping self.evaluate to count
@@ -133,6 +134,9 @@ class VariationalAlgorithm(BaseAlgorithm):
             extra_log:      optional callable(result) invoked inside the
                             callback for algorithm-specific logging (e.g.
                             printing filtered_F for FVQE).
+            plateau:        plateau metric ("energy" or "best"), forwarded
+                            to the optimizer only when not "energy", so
+                            custom optimizers without the argument still work.
 
         Returns:
             (optimal_params, histories) where histories is a dict with
@@ -176,6 +180,7 @@ class VariationalAlgorithm(BaseAlgorithm):
             tol=tol,
             patience=patience,
             min_iterations=min_iterations,
+            **({} if plateau == "energy" else {"plateau": plateau}),
         )
 
         histories = {

@@ -5,7 +5,7 @@ Filtered natural-gradient optimizer used by FVQE (Amaro et al., 2022).
 """
 
 import math
-from ._base import BaseOptimizer
+from ._base import BaseOptimizer, PlateauDetector
 
 
 class FilteredNaturalGradient(BaseOptimizer):
@@ -36,6 +36,7 @@ class FilteredNaturalGradient(BaseOptimizer):
         tol: float = None,
         patience: int = 10,
         min_iterations: int = 0,
+        plateau: str = "energy",
     ):
         """
         Runs the FVQE natural gradient update loop.
@@ -57,27 +58,19 @@ class FilteredNaturalGradient(BaseOptimizer):
             min_iterations: minimum number of steps to run before early
                             stopping is allowed to trigger. Ignored if `tol`
                             is None.
+            plateau:        "energy" (default) or "best", see PlateauDetector.
 
         Returns:
             Tuple of (optimized parameter array, updated counts_history).
         """
         theta = theta0.copy()
-        cost_window = []
-        for i in range(num_iterations):
+        detector = PlateauDetector(tol, patience, min_iterations, plateau)
+        for _ in range(num_iterations):
             result = evaluator(theta)
             if callback:
                 callback(theta, result)
-
-            if tol is not None:
-                cost_window.append(result.cost)
-                if len(cost_window) > patience:
-                    cost_window.pop(0)
-                if i + 1 >= min_iterations and len(cost_window) == patience:
-                    spread = max(cost_window) - min(cost_window)
-                    scale = max(abs(c) for c in cost_window)
-                    relative_spread = spread / (scale + 1e-12)
-                    if relative_spread < tol:
-                        break
+            if detector.update(result):
+                break
 
             filtered_F = result.extra["filtered_F"]
             denom = 4 * math.sqrt(filtered_F**2)

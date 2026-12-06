@@ -230,8 +230,18 @@ class AerRunner(BaseRunner):
             Expectation value as a float.
         """
         if self.use_shots_for_expval:
+            native = compiled.native
+            if native.num_clbits == 0:
+                # Expectation circuits (e.g. QAOA's) carry no measurements:
+                # measure every qubit, else Aer returns no counts.
+                native = native.measure_all(inplace=False)
             return expectation_from_counts(
-                self.execute_compiled(compiled, params, shots=8192), hamiltonian
+                self.execute_compiled(
+                    CompiledCircuit(native=native, param_map=compiled.param_map),
+                    params,
+                    shots=8192,
+                ),
+                hamiltonian,
             )
 
         from qiskit.primitives import StatevectorEstimator

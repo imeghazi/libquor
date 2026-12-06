@@ -46,6 +46,7 @@ class ScipyOptimizer(BaseOptimizer):
         tol: float | None = None,
         patience: int = 10,
         min_iterations: int = 0,
+        plateau: str = "energy",
     ):
         """
         Minimizes EvalResult.cost using scipy.optimize.minimize.
@@ -72,6 +73,10 @@ class ScipyOptimizer(BaseOptimizer):
         Returns:
             Optimized parameter array.
         """
+        if plateau != "energy":
+            raise NotImplementedError(
+                f"ScipyOptimizer supports only plateau='energy', got {plateau!r}."
+            )
         cost_window = []
         last_theta = {"x": theta0.copy()}
 

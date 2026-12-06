@@ -4,7 +4,7 @@ quantum_or_lib/algorithms/optimizers/gradient_descent.py
 Plain gradient descent with an injectable gradient estimator.
 """
 
-from ._base import BaseOptimizer
+from ._base import BaseOptimizer, PlateauDetector
 
 
 class GradientDescent(BaseOptimizer):
@@ -34,6 +34,7 @@ class GradientDescent(BaseOptimizer):
         tol: float | None = None,
         patience: int = 10,
         min_iterations: int = 0,
+        plateau: str = "energy",
     ):
         """
         Runs fixed-learning-rate gradient descent on EvalResult.cost.
@@ -54,27 +55,19 @@ class GradientDescent(BaseOptimizer):
             min_iterations: minimum number of steps before early stopping
                             is allowed to trigger. Ignored if `tol` is
                             None.
+            plateau:        "energy" (default) or "best", see PlateauDetector.
 
         Returns:
             Optimized parameter array.
         """
         theta = theta0.copy()
-        cost_window = []
-        for i in range(num_iterations):
+        detector = PlateauDetector(tol, patience, min_iterations, plateau)
+        for _ in range(num_iterations):
             result = evaluator(theta)
             if callback:
                 callback(theta, result)
-
-            if tol is not None:
-                cost_window.append(result.cost)
-                if len(cost_window) > patience:
-                    cost_window.pop(0)
-                if i + 1 >= min_iterations and len(cost_window) == patience:
-                    spread = max(cost_window) - min(cost_window)
-                    scale = max(abs(c) for c in cost_window)
-                    relative_spread = spread / (scale + 1e-12)
-                    if relative_spread < tol:
-                        break
+            if detector.update(result):
+                break
 
             grad = self.gradient_estimator.estimate(evaluator, theta, key="cost")
             theta = theta - self.lr * grad

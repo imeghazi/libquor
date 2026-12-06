@@ -8,3 +8,7 @@ build/
 .claw*
 .sandbox-*
 .python-version
+.uv-cache/
+.venv-*/
+report.xml
+.pytest_cache/

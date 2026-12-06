@@ -96,6 +96,7 @@ class FVQE(VariationalAlgorithm):
         tol: float | None = None,
         patience: int = 10,
         min_iterations: int = 0,
+        plateau: str = "energy",
     ) -> OptimizationResult:
         """
         Optimise the ansatz parameters with the filtering VQE loop.
@@ -114,10 +115,14 @@ class FVQE(VariationalAlgorithm):
             tol:            plateau tolerance for early stopping (None disables it).
             patience:       window size (iterations) for the plateau check.
             min_iterations: iterations to run before early stopping may trigger.
+            plateau:        what the plateau check watches: "energy" (default,
+                            the mean sampled cost stops moving) or "best" (the
+                            best cost found stops improving).
 
         Returns:
             OptimizationResult with the best bitstring/cost, final counts, final
-            params and per-iteration histories.
+            params and per-iteration histories. extra["stop_reason"] is
+            "plateau" if the plateau check stopped the loop, else "max_eval".
 
         Raises:
             ValueError: if p, max_eval or num_shots is not positive.
@@ -190,6 +195,7 @@ class FVQE(VariationalAlgorithm):
             extra_log=lambda result: tqdm.write(
                 f"    F={result.extra['filtered_F']:.6f}"
             ),
+            plateau=plateau,
         )
         pbar.close()
 
@@ -211,6 +217,13 @@ class FVQE(VariationalAlgorithm):
             final_counts=final.counts,
             final_params=final_params,
             histories=histories,
+            extra={
+                "stop_reason": (
+                    "plateau"
+                    if len(histories["energy_history"]) < max_eval
+                    else "max_eval"
+                )
+            },
         )
 
     def _build_circuit(self, state_prep, theta, n, p, ansatz) -> QCircuit:

@@ -177,7 +177,7 @@ class NumpyFastRunner(BaseRunner):
                 )
 
             elif inst.gate == "cp":
-                theta = inst.params[0]
+                theta = p_vals[0]
                 state = self._apply_cp(
                     inst.qubits[0], inst.qubits[1], theta, state, num_qubits
                 )
@@ -347,8 +347,8 @@ class NumpyFastRunner(BaseRunner):
         """
         <psi|H|psi> for a compiled circuit.
 
-        Exact from the statevector; product-state circuits are estimated from
-        8192 sampled shots instead.
+        Exact from the statevector; product-state circuits with a diagonal
+        Hamiltonian are estimated from 8192 sampled shots instead.
 
         Args:
             compiled:    result of compile().
@@ -360,7 +360,8 @@ class NumpyFastRunner(BaseRunner):
         """
         num_qubits = compiled.native.num_qubits
 
-        if self._is_product_state(compiled.native):
+        diagonal = all(set(p) <= {"I", "Z"} for _, p in hamiltonian)
+        if diagonal and self._is_product_state(compiled.native):
             counts = self._simulate_density(compiled.native, shots=8192, params=params)
             return expectation_from_counts(counts, hamiltonian)
 

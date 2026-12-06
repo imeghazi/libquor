@@ -58,3 +58,16 @@ no-build-package = ["ibm-platform-services"]
 
 
 
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+addopts = "-ra --strict-markers"
+filterwarnings = [
+    # third-party noise from backends
+    "ignore::DeprecationWarning:qiskit.*",
+    "ignore::DeprecationWarning:pennylane.*",
+]
