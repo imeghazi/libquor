@@ -218,3 +218,36 @@ def test_experiment_with_ilp_optimum(tmp_path, numpy_runner):
     with quiet():
         df = _experiment(tmp_path, numpy_runner, optimum="ilp", n_runs_per_instance=1).run()
     assert df["optimal_cost"].to_list() == [2.0]
+
+
+def test_concurrent_manifest_and_frame_writes(tmp_path, numpy_runner):
+    """Every SLURM task writes the manifest at start-up: simultaneous writers
+    must neither fail (a shared .tmp file made os.replace raise
+    FileNotFoundError in all but one) nor leave temporary files behind."""
+    import glob
+    import threading
+
+    experiments = [_experiment(tmp_path, numpy_runner) for _ in range(16)]
+    df = pl.DataFrame({"a": list(range(1000))})
+    frame_path = str(tmp_path / "frame.parquet")
+    barrier = threading.Barrier(len(experiments))
+    errors = []
+
+    def write(exp):
+        try:
+            for _ in range(20):
+                barrier.wait()
+                exp.write_metadata(extra={"spec": {"x": 1}}, overwrite=True)
+                frames.write_frame(df, frame_path)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+            barrier.abort()
+
+    threads = [threading.Thread(target=write, args=(e,)) for e in experiments]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors, errors[0]
+    assert not glob.glob(str(tmp_path / "**" / "*.tmp"), recursive=True)
+    assert pl.read_parquet(frame_path).equals(df)

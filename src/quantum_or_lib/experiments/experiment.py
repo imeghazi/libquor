@@ -71,6 +71,7 @@ from quantum_or_lib.experiments.computations import (
 )
 from quantum_or_lib.experiments.records import RUNS, build_record, write_runs
 from quantum_or_lib.io import append_jsonl, build_path, experiment_dir, experiment_label
+from quantum_or_lib.io.frames import unique_tmp_path
 from quantum_or_lib.experiments.config import (
     AlgorithmConfig,
     MetricsConfig,
@@ -637,12 +638,20 @@ class Experiment:
         path = manifest_path(exp_dir)
         if os.path.exists(path) and not overwrite:
             return path
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            yaml.safe_dump(
-                self.to_metadata(extra=extra), f, sort_keys=False, allow_unicode=True
-            )
-        os.replace(tmp, path)
+        # Every SLURM task of the experiment gets here at about the same
+        # time: each writes its own temporary file (a shared one made the
+        # others' os.replace fail). The manifests are identical; the last
+        # replace wins.
+        tmp = unique_tmp_path(path)
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                yaml.safe_dump(
+                    self.to_metadata(extra=extra), f, sort_keys=False, allow_unicode=True
+                )
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
         return path
 
     # ------------------------------------------------------------------
