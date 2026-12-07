@@ -28,6 +28,7 @@ nav:
   - Guide:
     - Quick Start: guides/getting_started.md
     - Create an OR Problem: guides/build_problem.md
+    - Runners: guides/runners.md
     
   - API: api/SUMMARY.md
 

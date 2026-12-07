@@ -19,6 +19,7 @@ from quantum_or_lib.core.circuit import QCircuit
 from quantum_or_lib.core.mixins.fvqe import FVQEMixin
 from quantum_or_lib.core.output import OutputLevel
 from quantum_or_lib.core.parameter import Parameter
+from quantum_or_lib.runners._base import Counts
 
 
 class FVQE(VariationalAlgorithm):
@@ -50,38 +51,40 @@ class FVQE(VariationalAlgorithm):
         self._num_shots = None
         self._tau = None
 
-    def evaluate(self, theta: np.ndarray) -> EvalResult:
+    def _evaluate(self, thetas: np.ndarray) -> list[EvalResult]:
         """
-        Execute the compiled circuit at theta and compute FVQE quantities.
+        Execute the compiled circuit at every row of thetas, in one
+        execute_compiled call, and compute FVQE quantities per point.
 
-        Args:
-            theta: parameter vector, ordered like the circuit's parameter names.
+        The outcomes of all the points are costed together, in one
+        problem.costs_from_bits call on their bits (Counts.bits).
 
         Returns:
-            EvalResult with the average cost, the best sampled cost, the counts and
-            extra["filtered_F"] = mean of cost^(-tau) over the shots (the filtered
-            objective used by FilteredNaturalGradient).
+            Per point, an EvalResult with the average cost, the best sampled
+            cost, the counts and extra["filtered_F"] = mean of cost^(-tau)
+            over the shots (the filtered objective used by
+            FilteredNaturalGradient).
         """
-        bindings = {self._param_names[i]: theta[i] for i in range(len(theta))}
-        counts = self.runner.execute_compiled(
-            self._compiled_circuit, bindings, self._num_shots
+        params = [dict(zip(self._param_names, theta.tolist())) for theta in thetas]
+        counts_list = self.runner.execute_compiled(self._compiled_circuit, params, self._num_shots)
+        costs = np.asarray(
+            self.problem.costs_from_bits(np.concatenate([c.bits for c in counts_list])),
+            dtype=float,
         )
-        avg_cost, filtered_F = 0.0, 0.0
-        best_cost = float("inf")
-        bitstrings = list(counts)
-        costs = self.problem.costs(bitstrings)
-        for b, cost in zip(bitstrings, costs):
-            occur = counts[b]
-            prob = occur / self._num_shots
-            avg_cost += prob * cost
-            filtered_F += occur * (cost ** (-self._tau))
-            best_cost = min(best_cost, cost)
-        filtered_F /= self._num_shots
+        ends = np.cumsum([len(c) for c in counts_list])
+        return [
+            self._result(counts, costs[end - len(counts) : end])
+            for counts, end in zip(counts_list, ends)
+        ]
+
+    def _result(self, counts: Counts, costs: np.ndarray) -> EvalResult:
+        """EvalResult of one point from its counts and the cost of each outcome (in key order)."""
+        occ = np.fromiter(counts.values(), dtype=np.int64, count=len(counts))
         return EvalResult(
-            cost=avg_cost,
-            best_cost=best_cost,
+            cost=_mean_cost(occ, costs, self._num_shots),
+            best_cost=costs.min(),
             counts=counts,
-            extra={"filtered_F": filtered_F},
+            extra={"filtered_F": _filtered_F(occ, costs, self._tau, self._num_shots)},
         )
 
     def run(
@@ -279,3 +282,22 @@ class FVQE(VariationalAlgorithm):
         return self._build_circuit(
             state_prep, theta, self.problem.num_qubits, p, ansatz
         )
+
+
+
+# The sums add the terms one by one in the order of the outcomes (np.cumsum
+# is sequential), as the former per-bitstring loop over the counts did, so
+# the values are the same floats.
+
+
+def _mean_cost(occ: np.ndarray, costs: np.ndarray, shots: int) -> float:
+    """Mean sampled cost: sum of (occurrences / shots) x cost."""
+    return np.cumsum((occ / shots) * costs)[-1]
+
+
+def _filtered_F(occ: np.ndarray, costs: np.ndarray, tau: int, shots: int) -> float:
+    """Mean of cost^(-tau) over the shots."""
+    # c ** -tau with Python floats (C pow), as the former loop did on numpy
+    # scalars; numpy's array power may round differently.
+    powered = np.array([c ** (-tau) for c in costs.tolist()])
+    return np.cumsum(occ * powered)[-1] / shots

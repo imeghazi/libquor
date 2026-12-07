@@ -27,6 +27,8 @@ The IR is translated at the exact moment of execution. The `Runner` objects in t
 2. The `Runner` uses its `_to_backend()` method to read the IR from top to bottom and instantiate the native objects of its own framework (e.g., a `qiskit.QuantumCircuit` or a PennyLane `qml.QNode`).
 3. The `Runner` handles symbolic parameters and simulation execution, then returns a standardized results dictionary (`{"101": 500}`).
 
+`execute_compiled` also accepts a list of parameter dicts (several points of the same circuit, e.g. FVQE's parameter-shift points) and then returns one `Counts` per point, exactly as one call per point would. By default the points run one after the other; `NumpyFastRunner` samples them all at once for product-state circuits. See [Runners: executing one point or several](runners.md).
+
 ### Why this architecture?
 
 * **Future-proofing:** If a framework drastically changes its API (such as the transition to Qiskit 1.0), the code for your problems (TSP, MaxCut...) is completely unaffected. Only the corresponding runner file requires an update.

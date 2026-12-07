@@ -143,7 +143,7 @@ class MyQlmRunner(BaseRunner):
 
         return CompiledCircuit(native=prog.to_circ(), param_map=param_map)
 
-    def execute_compiled(
+    def _execute(
         self,
         compiled: CompiledCircuit,
         params: dict[str, float],

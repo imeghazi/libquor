@@ -29,9 +29,6 @@ KNOWN_BUGS = {
         "matcha": _FULL_REGISTER,
         "pennylane": "BUG counts keyed by measured wires in qubit order, ignoring the clbit mapping",
     },
-    "test_execute_rejects_non_positive_shots": {
-        "numpy": "BUG NumpyFastRunner.execute_compiled does not validate shots > 0",
-    },
 }
 
 
@@ -237,3 +234,56 @@ def test_product_state_expectation(runner, runner_spec):
         ham = [(1.0, "XII"), (-0.5, "IYZ")]
         got = runner.expectation_value(qc, ham)
         assert got == pytest.approx(ref.expectation(qc, ham), abs=runner_spec.expval_tol)
+
+
+def _product_ansatz(n=4):
+    """Product state with one symbolic RY per qubit (FVQE's p = 1 ansatz)."""
+    qc = QCircuit(n)
+    for q in range(n):
+        qc.ry(Parameter(f"t{q}"), q)
+    qc.ensure_clbits(n)
+    qc.measure_all()
+    return qc, [f"t{q}" for q in range(n)]
+
+
+def _entangled_ansatz():
+    qc = _ansatz(Parameter("g"), Parameter("b"))
+    qc.ensure_clbits(4)
+    qc.measure_all()
+    return qc, ["g", "b"]
+
+
+@pytest.mark.parametrize("circuit", ["product", "entangled"])
+def test_execute_compiled_several_points_matches_reference(runner, runner_spec, circuit):
+    """execute_compiled with a list of parameter dicts: one Counts per point,
+    each distributed as at that point, with bits aligned with its keys."""
+    qc, names = _product_ansatz() if circuit == "product" else _entangled_ansatz()
+    compiled = runner.compile(qc)
+    thetas = np.random.default_rng(4).uniform(-2.5, 2.5, size=(3, len(names)))
+    params_list = [dict(zip(names, theta.tolist())) for theta in thetas]
+    counts_list = runner.execute_compiled(compiled, params_list, runner_spec.shots)
+    assert len(counts_list) == 3
+    for counts, params in zip(counts_list, params_list):
+        assert sum(counts.values()) == runner_spec.shots
+        assert ["".join(map(str, row)) for row in counts.bits] == list(counts)
+        assert ref.tvd(counts, ref.measured_distribution(qc, params)) < runner_spec.tvd_tol
+
+
+@pytest.mark.parametrize("circuit", ["product", "entangled"])
+def test_execute_compiled_several_points_same_as_one_by_one(runner, runner_spec, circuit):
+    """The contract: several points give the same samples, in the same order,
+    as one call per point. Exact check where np.random is the only source of
+    randomness (numpy runner)."""
+    if runner_spec.name != "numpy":
+        pytest.skip("the backend's own RNG: only the distribution is checked")
+    qc, names = _product_ansatz() if circuit == "product" else _entangled_ansatz()
+    compiled = runner.compile(qc)
+    thetas = np.random.default_rng(5).uniform(-2.5, 2.5, size=(4, len(names)))
+    params_list = [dict(zip(names, theta.tolist())) for theta in thetas]
+    np.random.seed(123)
+    together = runner.execute_compiled(compiled, params_list, 300)
+    np.random.seed(123)
+    for counts, params in zip(together, params_list):
+        one = runner.execute_compiled(compiled, params, 300)
+        assert list(counts.items()) == list(one.items())
+        np.testing.assert_array_equal(counts.bits, one.bits)

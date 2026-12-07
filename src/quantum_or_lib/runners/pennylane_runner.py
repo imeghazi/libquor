@@ -90,7 +90,7 @@ class PennyLaneRunner(BaseRunner):
         param_map = {name: name for name in circuit.parameters()}
         return CompiledCircuit(native=native, param_map=param_map)
 
-    def execute_compiled(
+    def _execute(
         self,
         compiled: CompiledCircuit,
         params: dict[str, float],

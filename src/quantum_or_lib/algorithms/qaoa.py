@@ -73,16 +73,23 @@ class QAOA(VariationalAlgorithm):
         self._p = None
         self._hamiltonian = None
 
-    def evaluate(self, theta: np.ndarray) -> EvalResult:
+    def _evaluate(self, thetas: np.ndarray) -> list[EvalResult]:
         """
-        Evaluates the QAOA cost expectation value at `theta`. No sampling
-        happens mid-optimization, so `best_cost`/`counts` are left unset —
-        only the final call after optimization samples bitstrings.
+        Evaluates the QAOA cost expectation value at every row of `thetas`,
+        one point after the other. No sampling happens mid-optimization, so
+        `best_cost`/`counts` are left unset — only the final call after
+        optimization samples bitstrings.
         """
-        energy = self.runner.expectation_value_compiled(
-            self._compiled_circuit, self._param_bindings(theta), self._hamiltonian
-        )
-        return EvalResult(cost=float(energy))
+        return [
+            EvalResult(
+                cost=float(
+                    self.runner.expectation_value_compiled(
+                        self._compiled_circuit, self._param_bindings(theta), self._hamiltonian
+                    )
+                )
+            )
+            for theta in thetas
+        ]
 
     def _param_bindings(self, theta: np.ndarray) -> dict:
         """Map a flat theta = [gammas..., betas...] to {'gamma_i': ..., 'beta_i': ...}."""

@@ -172,7 +172,7 @@ class AerRunner(BaseRunner):
         transpiled = transpile(native_qc, self.backend)
         return CompiledCircuit(native=transpiled, param_map=param_map)
 
-    def execute_compiled(
+    def _execute(
         self,
         compiled: CompiledCircuit,
         params: dict[str, float],

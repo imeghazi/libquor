@@ -15,6 +15,9 @@ class Counter:
         self.calls = 0
 
     def __call__(self, theta):
+        """One point -> EvalResult; several (like VariationalAlgorithm.evaluate) -> list."""
+        if np.ndim(theta) == 2:
+            return [self(t) for t in theta]
         self.calls += 1
         return EvalResult(
             cost=float(np.sum(1 - np.cos(np.asarray(theta) - self.target))),

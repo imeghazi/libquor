@@ -67,16 +67,19 @@ class VQE(VariationalAlgorithm):
         self._p = None
         self._hamiltonian = None
 
-    def evaluate(self, theta: np.ndarray) -> EvalResult:
+    def _evaluate(self, thetas: np.ndarray) -> list[EvalResult]:
         """
-        Evaluates the VQE Hamiltonian expectation value at `theta`. No
-        sampling happens mid-optimization, so `best_cost`/`counts` are
-        left unset — only the final call after optimization samples
-        bitstrings.
+        Evaluates the VQE Hamiltonian expectation value at every row of
+        `thetas`, one point after the other. No sampling happens
+        mid-optimization, so `best_cost`/`counts` are left unset — only the
+        final call after optimization samples bitstrings.
         """
-        circuit = self._build_circuit(self._state_prep, theta, self._n, self._p)
-        energy = self.runner.expectation_value(circuit, self._hamiltonian)
-        return EvalResult(cost=float(energy))
+        results = []
+        for theta in thetas:
+            circuit = self._build_circuit(self._state_prep, theta, self._n, self._p)
+            energy = self.runner.expectation_value(circuit, self._hamiltonian)
+            results.append(EvalResult(cost=float(energy)))
+        return results
 
     def run(
         self,

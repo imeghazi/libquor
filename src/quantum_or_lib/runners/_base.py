@@ -14,15 +14,30 @@ Execution model:
     they simply call compile() then the compiled variant with empty params.
     Runners must never override them.
 
+execute_compiled accepts one parameter dict or a list of them (several
+points of the same circuit, e.g. FVQE's parameter-shift points):
+
+    counts      = runner.execute_compiled(compiled, params, shots)          # Counts
+    counts_list = runner.execute_compiled(compiled, [p1, p2, ...], shots)   # list[Counts]
+
+A list gives exactly what one call per point would give, in order. By
+default the points run one after the other; a runner that can run several
+at once overrides _execute_points (NumpyFastRunner: one vectorized draw for
+product-state circuits). See docs/guides/runners.md.
+
 Subclasses must implement:
     compile(circuit)                              -> CompiledCircuit
-    execute_compiled(compiled, params, shots)     -> dict[str, int]
+    _execute(compiled, params, shots)             -> dict[str, int]  (one point)
     expectation_value_compiled(compiled, params, hamiltonian) -> float
+and may override:
+    _execute_points(compiled, params_list, shots) -> list[Counts]
 """
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, final
+
+import numpy as np
 
 from quantum_or_lib.core.circuit import QCircuit
 
@@ -40,6 +55,46 @@ class CompiledCircuit:
 
     native: Any
     param_map: dict[str, Any] = field(default_factory=dict)
+
+
+class Counts(dict):
+    """
+    Measurement counts {bitstring: occurrences}, as returned by
+    execute_compiled: a plain dict, plus the outcomes as a bit array.
+
+    Attributes:
+        bits: (len(self), n_bits) uint8 array aligned with the keys, in
+              order: bits[u, j] = character j of the u-th bitstring. Lets a
+              problem decode the outcomes without parsing the strings
+              (FVQEMixin.costs_from_bits). Computed from the keys when the
+              runner did not provide it.
+    """
+
+    def __init__(self, counts=(), bits: np.ndarray | None = None):
+        super().__init__(counts)
+        self._bits = bits
+
+    @property
+    def bits(self) -> np.ndarray:
+        if self._bits is None:
+            keys = list(self)
+            width = len(keys[0]) if keys else 0
+            raw = np.frombuffer("".join(keys).encode("ascii"), dtype=np.uint8)
+            self._bits = (raw.reshape(len(keys), width) - ord("0")).astype(np.uint8)
+        return self._bits
+
+
+def bitstrings(bits: np.ndarray) -> list[str]:
+    """
+    Rows of a (N, n_bits) bit array as '0'/'1' strings, in order: one
+    decode of the whole array, then one slice per row (much faster than one
+    conversion per row).
+    """
+    if len(bits) == 0:
+        return []
+    width = bits.shape[1]
+    text = (np.asarray(bits, dtype=np.uint8) + ord("0")).tobytes().decode("ascii")
+    return [text[i : i + width] for i in range(0, len(text), width)]
 
 
 class BaseRunner(ABC):
@@ -72,29 +127,57 @@ class BaseRunner(ABC):
         """
         pass
 
-    @abstractmethod
+    @final
     def execute_compiled(
         self,
         compiled: CompiledCircuit,
-        params: dict[str, float],
+        params: dict[str, float] | list[dict[str, float]],
         shots: int,
-    ) -> dict[str, int]:
+    ) -> Counts | list[Counts]:
         """
-        Execute a pre-compiled circuit with concrete parameter values.
+        Execute a pre-compiled circuit with concrete parameter values, at one
+        point or at several.
+
+        A list of parameter dicts gives exactly what one call per dict would
+        give, in order: same samples, each Counts in the same key order.
+        Whether the points run one by one or together is the runner's choice
+        (_execute_points); the result is the same.
 
         Args:
             compiled: CompiledCircuit produced by compile().
-            params:   symbolic name → float for all unbound parameters.
-                      Pass {} for concrete circuits.
-            shots:    number of times to sample.
+            params:   symbolic name → float for all unbound parameters
+                      ({} for concrete circuits), or a list of such dicts.
+            shots:    number of times to sample (per point).
 
         Returns:
-            Dict mapping bitstring → count. Example: {'00': 512, '11': 512}
+            Counts {bitstring: count}, e.g. {'00': 512, '11': 512}, or a list
+            of Counts, one per parameter dict.
 
         Raises:
             ValueError: if shots <= 0.
             ValueError: if a required parameter is missing from params.
         """
+        if shots <= 0:
+            raise ValueError(f"shots must be positive, got {shots}.")
+        if isinstance(params, dict):
+            return self._execute_points(compiled, [params], shots)[0]
+        return self._execute_points(compiled, list(params), shots)
+
+    def _execute_points(
+        self, compiled: CompiledCircuit, params_list: list[dict[str, float]], shots: int
+    ) -> list[Counts]:
+        """
+        execute_compiled at several points. This default runs them one by one
+        (_execute); a runner that can run them together overrides it, with
+        the same samples in the same order (tests/runners/test_conformance.py).
+        """
+        return [Counts(self._execute(compiled, params, shots)) for params in params_list]
+
+    @abstractmethod
+    def _execute(
+        self, compiled: CompiledCircuit, params: dict[str, float], shots: int
+    ) -> dict[str, int]:
+        """Execute at one point: counts {bitstring: occurrences} (see execute_compiled)."""
         pass
 
     @abstractmethod
@@ -120,7 +203,7 @@ class BaseRunner(ABC):
         pass
 
     @final
-    def execute(self, circuit: QCircuit, shots: int) -> dict[str, int]:
+    def execute(self, circuit: QCircuit, shots: int) -> Counts:
         """Execute a concrete circuit. Compiles then runs with empty params."""
         return self.execute_compiled(self.compile(circuit), {}, shots)
 

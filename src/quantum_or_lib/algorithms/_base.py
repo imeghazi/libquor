@@ -7,6 +7,7 @@ Not part of the public API.
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from typing import final
 
 import numpy as np
 from tqdm import tqdm
@@ -82,13 +83,19 @@ class VariationalAlgorithm(BaseAlgorithm):
     Base class for algorithms driven by an evaluate(theta) -> EvalResult
     function passed to an optimizer (FVQE, QAOA, VQE).
 
-    Subclasses implement `evaluate()` (algorithm-specific cost/objective
-    computation from measurement counts) and reuse `_optimize()`, which
-    runs the shared optimizer loop: circuit-execution counting, history
-    logging, and calling into the optimizer. This guarantees circuit
-    execution counts are always correct regardless of which optimizer or
-    gradient estimator is used, since every path to the runner goes
-    through the same wrapped `evaluate`.
+    evaluate() accepts one parameter array or several (a list, or a 2-D
+    array with one point per row), like runner.execute_compiled: several
+    points give the list of what one call per point would give, in order.
+    Subclasses implement `_evaluate(thetas)` for a (B, n_params) array, and
+    may run the points together (FVQE: one execute_compiled for all of
+    them) or one by one (QAOA, VQE).
+
+    `_optimize()` runs the shared optimizer loop: circuit-execution
+    counting, history logging, and calling into the optimizer. This
+    guarantees circuit execution counts are always correct regardless of
+    which optimizer or gradient estimator is used, since every path to the
+    runner goes through the same wrapped `evaluate` (one execution per
+    point).
     """
 
     #: Keep the measurement counts of every iteration in
@@ -97,18 +104,33 @@ class VariationalAlgorithm(BaseAlgorithm):
     #: from metrics.counts_history so unrecorded counts are never kept.
     record_counts_history: bool = True
 
-    @abstractmethod
-    def evaluate(self, theta: np.ndarray) -> EvalResult:
+    @final
+    def evaluate(self, theta: np.ndarray | list) -> EvalResult | list[EvalResult]:
         """
         Executes the circuit for the given parameters and returns the
         objective value plus any algorithm-specific extras.
 
         Args:
-            theta: parameter array.
+            theta: parameter array, or several (a list of arrays or a 2-D
+                   array, one point per row).
 
         Returns:
             EvalResult with cost, best_cost, counts, and extra populated
-            as relevant to the algorithm.
+            as relevant to the algorithm; for several points, the list of
+            EvalResults, in order.
+        """
+        thetas = np.asarray(theta, dtype=float)
+        if thetas.ndim == 1:
+            return self._evaluate(thetas[None, :])[0]
+        return self._evaluate(thetas)
+
+    @abstractmethod
+    def _evaluate(self, thetas: np.ndarray) -> list[EvalResult]:
+        """
+        evaluate() at every row of thetas, (B, n_params), in order.
+
+        Returns:
+            One EvalResult per row.
         """
 
     def _optimize(
@@ -159,8 +181,8 @@ class VariationalAlgorithm(BaseAlgorithm):
         last_count = {"n": 0}
 
         def counted_evaluate(theta):
-            """Evaluate theta and count it as one circuit execution."""
-            exec_counter["n"] += 1
+            """Evaluate one point or several, counting one circuit execution per point."""
+            exec_counter["n"] += 1 if np.ndim(theta) == 1 else len(theta)
             return self.evaluate(theta)
 
         def log_callback(theta, result):

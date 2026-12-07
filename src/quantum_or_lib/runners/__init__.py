@@ -14,6 +14,7 @@ All runners implement:
     filtered_expectation_value(circuit, H, order)   -> float  (optional, FVQE only)
 """
 
+from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit, Counts
 from quantum_or_lib.runners.aer_runner import AerRunner
 from quantum_or_lib.runners.ibm_runner import IBMRunner
 from quantum_or_lib.runners.matcha_runner import MatchaRunner
@@ -23,4 +24,4 @@ from quantum_or_lib.runners.pennylane_runner import PennyLaneRunner
 
 
 
-__all__ = ["AerRunner", "IBMRunner", "MatchaRunner", "NumpyFastRunner", "MyQlmRunner", "PennyLaneRunner"]
+__all__ = ["BaseRunner", "CompiledCircuit", "Counts", "AerRunner", "IBMRunner", "MatchaRunner", "NumpyFastRunner", "MyQlmRunner", "PennyLaneRunner"]
