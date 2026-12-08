@@ -81,7 +81,7 @@ class CVaRVQE(FVQE):
         CVaR_alpha of the costs, best_cost = the lowest sampled cost, the
         counts and extra["mean_cost"] = the plain mean cost.
         """
-        weights = np.fromiter(counts.values(), dtype=float, count=len(counts))
+        weights = counts.occ.astype(float)
         return EvalResult(
             cost=cvar(costs, weights, self.alpha),
             best_cost=float(costs.min()),

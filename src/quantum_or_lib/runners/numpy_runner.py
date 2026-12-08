@@ -7,7 +7,7 @@ NumpyFastRunner — bare-metal numpy statevector simulator for small circuits.
 import numpy as np
 
 from quantum_or_lib.core.circuit import QCircuit
-from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit, Counts, bitstrings
+from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit, Counts
 from quantum_or_lib.runners._hamiltonian import expectation_from_counts
 
 
@@ -252,11 +252,8 @@ class NumpyFastRunner(BaseRunner):
         _, first, occ = np.unique(keys, return_index=True, return_counts=True)
         rows = bits.reshape(B * shots, q)[first]
         bounds = np.searchsorted(first // shots, np.arange(B + 1)).tolist()
-        # The strings of every point at once, then each Counts gets its slice.
-        keys, occ = bitstrings(rows), occ.tolist()
         return [
-            Counts(zip(keys[lo:hi], occ[lo:hi]), bits=rows[lo:hi])
-            for lo, hi in zip(bounds[:-1], bounds[1:])
+            Counts(bits=rows[lo:hi], occ=occ[lo:hi]) for lo, hi in zip(bounds[:-1], bounds[1:])
         ]
 
     @staticmethod

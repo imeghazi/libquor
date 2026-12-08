@@ -34,6 +34,7 @@ and may override:
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, final
 
@@ -57,31 +58,80 @@ class CompiledCircuit:
     param_map: dict[str, Any] = field(default_factory=dict)
 
 
-class Counts(dict):
+class Counts(Mapping[str, int]):
     """
-    Measurement counts {bitstring: occurrences}, as returned by
-    execute_compiled: a plain dict, plus the outcomes as a bit array.
+    Outcomes of one circuit execution, as returned by execute_compiled.
 
-    Attributes:
-        bits: (len(self), n_bits) uint8 array aligned with the keys, in
-              order: bits[u, j] = character j of the u-th bitstring. Lets a
-              problem decode the outcomes without parsing the strings
-              (FVQEMixin.costs_from_bits). Computed from the keys when the
-              runner did not provide it.
+    Stored in the form the runner produced, either {bitstring: occurrences}
+    or a bit array with the occurrences; the other form is built on first
+    access, then cached. Both forms list the outcomes in the same order.
+
+    Read it as a mapping {bitstring: occurrences} (read-only: counts[b],
+    keys(), items(), ==, ...) or through the array views, the same for
+    every runner:
+        bits: (len, n_bits) uint8, bits[u, j] = character j of the u-th
+              bitstring. Lets a problem decode the outcomes without
+              parsing the strings (FVQEMixin.costs_from_bits).
+        occ:  (len,) int64, occurrences of each outcome.
+    to_dict() gives a plain dict (e.g. for JSON).
     """
 
-    def __init__(self, counts=(), bits: np.ndarray | None = None):
-        super().__init__(counts)
-        self._bits = bits
+    __slots__ = ("_dict", "_bits", "_occ")
+
+    def __init__(
+        self,
+        counts: Mapping[str, int] | None = None,
+        *,
+        bits: np.ndarray | None = None,
+        occ: np.ndarray | None = None,
+    ):
+        if (bits is None) != (occ is None):
+            raise ValueError("Counts: give bits and occ together.")
+        if bits is not None:
+            if counts is not None:
+                raise ValueError("Counts: give either counts or (bits, occ), not both.")
+            if len(bits) != len(occ):
+                raise ValueError(f"Counts: {len(bits)} rows of bits but {len(occ)} occurrences.")
+            self._dict = None
+        else:
+            self._dict = dict(counts) if counts is not None else {}
+        self._bits, self._occ = bits, occ
 
     @property
     def bits(self) -> np.ndarray:
         if self._bits is None:
-            keys = list(self)
+            keys = list(self._dict)
             width = len(keys[0]) if keys else 0
             raw = np.frombuffer("".join(keys).encode("ascii"), dtype=np.uint8)
             self._bits = (raw.reshape(len(keys), width) - ord("0")).astype(np.uint8)
         return self._bits
+
+    @property
+    def occ(self) -> np.ndarray:
+        if self._occ is None:
+            self._occ = np.fromiter(self._dict.values(), dtype=np.int64, count=len(self._dict))
+        return self._occ
+
+    def to_dict(self) -> dict[str, int]:
+        """A plain dict {bitstring: occurrences} (a new one at each call)."""
+        return dict(self._mapping())
+
+    def _mapping(self) -> dict[str, int]:
+        if self._dict is None:
+            self._dict = dict(zip(bitstrings(self._bits), self._occ.tolist()))
+        return self._dict
+
+    def __getitem__(self, key: str) -> int:
+        return self._mapping()[key]
+
+    def __iter__(self):
+        return iter(self._mapping())
+
+    def __len__(self) -> int:
+        return len(self._occ) if self._dict is None else len(self._dict)
+
+    def __repr__(self) -> str:
+        return f"Counts({self._mapping()!r})"
 
 
 def bitstrings(bits: np.ndarray) -> list[str]:

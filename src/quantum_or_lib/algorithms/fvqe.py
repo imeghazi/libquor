@@ -79,7 +79,7 @@ class FVQE(VariationalAlgorithm):
 
     def _result(self, counts: Counts, costs: np.ndarray) -> EvalResult:
         """EvalResult of one point from its counts and the cost of each outcome (in key order)."""
-        occ = np.fromiter(counts.values(), dtype=np.int64, count=len(counts))
+        occ = counts.occ
         return EvalResult(
             cost=_mean_cost(occ, costs, self._num_shots),
             best_cost=costs.min(),

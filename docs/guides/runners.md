@@ -35,11 +35,22 @@ The conformance tests (`tests/runners/test_conformance.py`) check it on every ba
 
 ### `Counts`
 
-`Counts` is a plain `dict[str, int]` (`{"0101": 12, …}`), so everything that reads counts keeps working, JSON included. It has one extra attribute:
+Each runner produces its outcomes in its own form: Aer, IBM, MyQLM, PennyLane and Matcha give a `{bitstring: occurrences}` dict, while `NumpyFastRunner` samples bits. `Counts` keeps that **native form** and gives the other form on demand, built on first access and then cached. Both forms list the outcomes in the same order.
 
-- `counts.bits`: the outcomes as a `(len(counts), n_bits)` `uint8` array, aligned with the keys and in the same order (`bits[u, j]` = character `j` of the u-th bitstring).
+| View | Gives | Built from the other form when needed |
+|---|---|---|
+| `counts["0101"]`, `keys()`, `items()`, `len`, `==` | read-only `Mapping[str, int]` | strings from the bits |
+| `counts.bits` | `(len(counts), n_bits)` `uint8`, `bits[u, j]` = character `j` of the u-th bitstring | bits from the strings |
+| `counts.occ` | `(len(counts),)` `int64`, occurrences of each outcome | from the dict values |
+| `counts.to_dict()` | a plain `dict` (for JSON) | |
 
-A problem can decode these bits directly, without parsing the strings (see [Modeling a Problem](build_problem.md#costing-samples-costs-and-costs_from_bits)). Runners that sample bits (numpy) provide them; for the others, they are computed from the keys on first access.
+The views are the same for every runner, so consumers read them without knowing the runner:
+- **A runner** builds `Counts(dict)` or `Counts(bits=..., occ=...)` from what it has. Runners that only implement `_execute` return a dict, and the base wraps it.
+- **FVQE** reads only `.bits` and `.occ`. With `NumpyFastRunner`, no string is ever built for the parameter-shift points.
+- **A problem** can decode `.bits` directly, without parsing strings (see [Modeling a Problem](build_problem.md#costing-samples-costs-and-costs_from_bits)).
+- **Results** (`OptimizationResult.final_counts`, `counts_history`) store plain dicts, converted when the result is built, so they serialize to JSON as before.
+
+`Counts` is not a `dict` subclass: `isinstance(counts, dict)` is false, it is read-only, and `json.dumps` needs `counts.to_dict()`. `==` against a plain dict works.
 
 ### Running several points together: `NumpyFastRunner`
 
@@ -85,7 +96,7 @@ evaluate(θ)                                  evaluate(θ)                      
 for i in range(q):                           ParameterShift → evaluate(2q pts)   1 execute_compiled
     evaluate(θ + π/2 eᵢ)  ┐ 2q calls to          │ (list of points)
     evaluate(θ − π/2 eᵢ)  ┘ execute_compiled     ▼
-        │                                    list[Counts] (with .bits)
+        │                                    list[Counts] (.bits, .occ)
         ▼                                        │
     counts → problem.costs(strings)              ▼
     (decode each string)                     problem.costs_from_bits(bits)
@@ -96,9 +107,9 @@ The results are identical; with `NumpyFastRunner`:
 
 | TSP, Miller encoding, 200 shots, per FVQE iteration | before | after | speed-up |
 |---|---|---|---|
-| m = 14 (31 qubits) | 0.162 s | 0.015 s | ×10.6 |
-| m = 24 (70 qubits) | 0.691 s | 0.054 s | ×12.9 |
-| m = 29 (93 qubits) | 1.18 s | 0.090 s | ×13.1 |
-| m = 42 (151 qubits) | 3.19 s | 0.238 s | ×13.4 |
+| m = 14 (31 qubits) | 0.192 s | 0.016 s | ×12.2 |
+| m = 24 (70 qubits) | 0.802 s | 0.058 s | ×13.8 |
+| m = 29 (93 qubits) | 1.38 s | 0.096 s | ×14.4 |
+| m = 42 (151 qubits) | 3.70 s | 0.256 s | ×14.4 |
 
-These timings include the problem side: in `quantum-or-problems`, `TSPProblem.costs_from_bits` decodes Miller with numba (`fast` extra). With a runner that runs the points one by one, only the problem side speeds things up.
+These timings include the problem side: in `quantum-or-problems`, `TSPProblem.costs_from_bits` decodes with numba (`fast` extra; Miller in these timings, the other encodings except one-hot too). With a runner that runs the points one by one, only the problem side speeds things up.

@@ -7,6 +7,7 @@ Shared result container returned by all algorithm run() calls.
 import csv
 import json
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -46,6 +47,17 @@ class OptimizationResult:
     histories: dict = field(default_factory=dict)
     final_params: np.ndarray = None
     extra: dict = field(default_factory=dict)
+
+    def __post_init__(self):
+        # Runners return Counts (a read-only mapping); results keep plain
+        # dicts, so they serialize to JSON and can be edited like before.
+        if isinstance(self.final_counts, Mapping) and not isinstance(self.final_counts, dict):
+            self.final_counts = dict(self.final_counts)
+        if "counts_history" in self.histories:
+            self.histories["counts_history"] = [
+                c if isinstance(c, dict) or not isinstance(c, Mapping) else dict(c)
+                for c in self.histories["counts_history"]
+            ]
 
     def __repr__(self):
         """Compact summary: best cost/bitstring, iteration count, params shape."""
