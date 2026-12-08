@@ -169,3 +169,32 @@ def test_fvqe_and_cvar_vqe_are_sampled_vqes_with_their_own_defaults(numpy_runner
     with quiet():
         assert isinstance(FVQE(MaxCut(), numpy_runner).optimizer, FilteredNaturalGradient)
         assert isinstance(CVaRVQE(MaxCut(), numpy_runner).optimizer, ScipyOptimizer)
+
+
+def test_fixed_parameters_samples_as_gradient_descent_but_keeps_theta(numpy_runner):
+    """Control optimizer: same circuits per iteration as parameter-shift
+    gradient descent (2 x params + 1), theta never moves."""
+    from quantum_or_lib.algorithms.optimizers.fixed_parameters import FixedParameters
+    from quantum_or_lib.algorithms.optimizers.gradient_descent import GradientDescent
+    from quantum_or_lib.algorithms.optimizers.gradients.parameter_shift import ParameterShift
+
+    theta0 = np.full(4, 0.4)
+    runs = {}
+    for name, optimizer in [("learned", GradientDescent(ParameterShift(), lr=0.2)),
+                            ("fixed", FixedParameters(ParameterShift()))]:
+        np.random.seed(1)
+        with quiet():
+            runs[name] = SampledVQE(MaxCut(), numpy_runner, optimizer=optimizer).run(
+                p=1, max_eval=8, num_shots=500, initial_params=theta0, output_level=SILENT
+            )
+    np.testing.assert_array_equal(runs["fixed"].final_params, theta0)
+    assert not np.array_equal(runs["learned"].final_params, theta0)
+    for key in ("n_circuit_executions_history",):
+        assert runs["fixed"].histories[key] == runs["learned"].histories[key]
+    assert runs["fixed"].extra["n_samples"] == runs["learned"].extra["n_samples"]
+    # FVQE: the filtered value is differentiated (and discarded), as FilteredNaturalGradient does
+    with quiet():
+        res = FVQE(MaxCut(), numpy_runner, optimizer=FixedParameters(ParameterShift(), key="filtered_F")).run(
+            p=1, max_eval=3, num_shots=100, initial_params=theta0, output_level=SILENT
+        )
+    np.testing.assert_array_equal(res.final_params, theta0)
