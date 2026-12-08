@@ -59,7 +59,7 @@ class MyCustomProblem(QuantumOptimizationProblem, QAOAMixin):
 
 ## Costing samples: `costs` and `costs_from_bits`
 
-FVQE and CVaR-VQE compute costs classically from the measured samples, through two methods of `FVQEMixin`:
+SampledVQE and its subclasses FVQE and CVaR-VQE compute costs classically from the measured samples, through two methods of `FVQEMixin`:
 
 * `costs(bitstrings)`: cost of each bitstring, `cost(decode(b))`. Its default calls `cost` and `decode` once per bitstring; override it with a vectorized version if you can.
 * `costs_from_bits(bits)`: the same costs, for samples given as a `(B, n_bits)` `uint8` bit array. This is how FVQE calls the problem, on the `bits` of the `Counts` returned by `execute_compiled` (see [Runners](runners.md)). Its default turns the rows back into bitstrings and calls `costs`, so a problem that only defines `costs` (or only `cost` and `decode`) works unchanged.

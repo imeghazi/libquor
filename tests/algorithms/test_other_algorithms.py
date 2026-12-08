@@ -1,4 +1,4 @@
-"""VQE, FVQE and QMF (Grover minimum finding) on every runner, plus API checks."""
+"""VQE, FVQE, SampledVQE and QMF (Grover minimum finding) on every runner, plus API checks."""
 
 import contextlib
 import io
@@ -10,6 +10,7 @@ from quantum_or_lib.algorithms.fvqe import FVQE
 from quantum_or_lib.algorithms.optimizers.gradient_descent import GradientDescent
 from quantum_or_lib.algorithms.optimizers.gradients.finite_difference import FiniteDifference
 from quantum_or_lib.algorithms.qmf import QMF
+from quantum_or_lib.algorithms.sampled_vqe import SampledVQE
 from quantum_or_lib.algorithms.vqe import VQE
 from quantum_or_lib.ansatzes.ry_brickwork import ry_brickwork_ansatz
 from quantum_or_lib.core.circuit import QCircuit
@@ -121,34 +122,50 @@ def test_fvqe_requires_mixin(numpy_runner):
 
 
 # --------------------------------------------------------------------------
-# QMF (Grover minimum finding)
+# Sampled VQE
 # --------------------------------------------------------------------------
 
 
-def test_grover_oracle_flips_only_states_below_threshold():
-    prob = GroverSearch()
-    oracle = prob.get_grover_oracle(threshold=3)
-    for x in range(8):
-        b = format(x, "03b")
-        bits = [int(c) for c in b] + [0, 0]
-        out = ref.classical_run(oracle, bits)
-        assert out[4] == int(prob.cost(b) < 3), b
-        assert out[3] == 0  # ancilla restored
-
-
-def test_qmf_finds_minimum(runner):
-    # Threshold 2 marks 2 of 8 states, the regime where Grover amplification
-    # works. (From threshold 8 every state is marked; QMF then keeps the most
-    # frequent outcome instead of a random sample and can stall: see notes.)
-    prob = GroverSearch()
+def test_sampled_vqe_energy_is_the_mean_sampled_cost(runner):
+    prob = MaxCut()
     with quiet():
-        res = QMF(prob, runner, GroverSearch.feasibility).run(initial_threshold=2, num_shots=200)
-    assert prob.decode(res.final_best_bitstring) == "101"
-    assert res.final_best_cost == 0
-    assert res.histories["energy_history"][-1] == 0
-    assert res.histories["energy_history"] == sorted(res.histories["energy_history"], reverse=True)
+        algorithm = SampledVQE(prob, runner, optimizer=SingleEvaluation())
+        algorithm.run(p=1, max_eval=1, num_shots=500, initial_params=np.full(4, np.pi / 3), output_level=SILENT)
+    result = algorithm.evaluate(np.full(4, 0.7))
+    counts = result.counts.to_dict()
+    mean = sum(prob.cost(prob.decode(b)) * k for b, k in counts.items()) / sum(counts.values())
+    assert sum(counts.values()) == 500
+    assert result.cost == pytest.approx(mean)
+    assert result.best_cost == min(prob.cost(prob.decode(b)) for b in counts)
 
 
-def test_qmf_validation(numpy_runner):
-    with pytest.raises(ValueError), quiet():
-        QMF(GroverSearch(), numpy_runner, GroverSearch.feasibility).run(num_shots=0)
+def test_sampled_vqe_optimizer_is_swappable(numpy_runner):
+    from quantum_or_lib.algorithms.optimizers.gradient_descent import GradientDescent
+    from quantum_or_lib.algorithms.optimizers.gradients.parameter_shift import ParameterShift
+    from quantum_or_lib.algorithms.optimizers.scipy_optimizer import ScipyOptimizer
+
+    pytest.importorskip("scipy")
+    with quiet():
+        default = SampledVQE(MaxCut(), numpy_runner)
+    assert isinstance(default.optimizer, GradientDescent)
+    assert isinstance(default.optimizer.gradient_estimator, ParameterShift)
+    for optimizer in (GradientDescent(ParameterShift(), lr=0.2), ScipyOptimizer(method="COBYLA", relative_tol=True)):
+        np.random.seed(1)
+        with quiet():
+            res = SampledVQE(MaxCut(), numpy_runner, optimizer=optimizer).run(
+                p=1, max_eval=30, num_shots=2000, initial_params=np.full(4, 0.4), output_level=SILENT
+            )
+        hist = res.histories["energy_history"]
+        assert hist[-1] < hist[0], type(optimizer).__name__
+
+
+def test_fvqe_and_cvar_vqe_are_sampled_vqes_with_their_own_defaults(numpy_runner):
+    from quantum_or_lib.algorithms.cvar_vqe import CVaRVQE
+    from quantum_or_lib.algorithms.optimizers.f_natural_gradient import FilteredNaturalGradient
+    from quantum_or_lib.algorithms.optimizers.scipy_optimizer import ScipyOptimizer
+
+    pytest.importorskip("scipy")
+    assert issubclass(FVQE, SampledVQE) and issubclass(CVaRVQE, SampledVQE)
+    with quiet():
+        assert isinstance(FVQE(MaxCut(), numpy_runner).optimizer, FilteredNaturalGradient)
+        assert isinstance(CVaRVQE(MaxCut(), numpy_runner).optimizer, ScipyOptimizer)

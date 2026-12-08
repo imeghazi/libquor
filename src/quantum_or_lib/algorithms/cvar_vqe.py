@@ -9,9 +9,9 @@ Optimization using CVaR", Quantum 4, 256.
 The objective at theta is the CVaR_alpha of the sampled costs: the mean of
 the lowest alpha fraction of the shots (alpha = 1 gives the plain sampled
 VQE energy). Costs are computed classically from the decoded bitstrings, as
-in FVQE, so any problem implementing FVQEMixin (any encoding, ansatz and
-initial parameters) works unchanged; only the objective and the default
-optimizer (gradient-free COBYLA) differ from FVQE.
+in SampledVQE, so any problem implementing FVQEMixin (any encoding, ansatz
+and initial parameters) works unchanged; only the objective and the default
+optimizer (gradient-free COBYLA) differ from SampledVQE.
 
     from quantum_or_lib.algorithms import CVaRVQE
 
@@ -22,7 +22,7 @@ optimizer (gradient-free COBYLA) differ from FVQE.
 import numpy as np
 
 from quantum_or_lib.algorithms._result import EvalResult
-from quantum_or_lib.algorithms.fvqe import FVQE
+from quantum_or_lib.algorithms.sampled_vqe import SampledVQE
 from quantum_or_lib.algorithms.optimizers.scipy_optimizer import ScipyOptimizer
 
 
@@ -46,12 +46,12 @@ def cvar(costs: np.ndarray, weights: np.ndarray, alpha: float) -> float:
     return float((costs * taken).sum() / taken.sum())
 
 
-class CVaRVQE(FVQE):
+class CVaRVQE(SampledVQE):
     """
     VQE minimising the CVaR_alpha of the sampled costs.
 
     Same circuit, ansatz, initial parameters, histories and extra
-    (stop_reason, n_samples, n_cost_evals) as FVQE; energy_history holds the
+    (stop_reason, n_samples, n_cost_evals) as SampledVQE; energy_history holds the
     CVaR objective of each evaluation and extra of each evaluation the plain
     mean cost. One optimizer iteration is one objective evaluation (one
     circuit execution) with COBYLA, so max_eval bounds the evaluations.
@@ -63,7 +63,7 @@ class CVaRVQE(FVQE):
             problem:   problem implementing FVQEMixin.
             runner:    runner used to execute circuits.
             optimizer: parameter optimizer. Defaults to COBYLA (ScipyOptimizer)
-                       with FVQE's relative plateau check, so tol / patience /
+                       with the relative plateau check, so tol / patience /
                        plateau mean the same as for FVQE.
             alpha:     CVaR fraction in (0, 1]; 1 is the plain sampled VQE.
 
@@ -72,12 +72,16 @@ class CVaRVQE(FVQE):
         """
         if not 0 < alpha <= 1:
             raise ValueError(f"alpha must be in (0, 1], got {alpha}.")
-        super().__init__(problem, runner, optimizer=optimizer or ScipyOptimizer(method="COBYLA", relative_tol=True))
         self.alpha = alpha
+        super().__init__(problem, runner, optimizer=optimizer)
+
+    def _default_optimizer(self):
+        """COBYLA with the relative plateau check."""
+        return ScipyOptimizer(method="COBYLA", relative_tol=True)
 
     def _result(self, counts, costs: np.ndarray) -> EvalResult:
         """
-        EvalResult of one point (sampling as in FVQE._evaluate): cost =
+        EvalResult of one point (sampling as in SampledVQE._evaluate): cost =
         CVaR_alpha of the costs, best_cost = the lowest sampled cost, the
         counts and extra["mean_cost"] = the plain mean cost.
         """
@@ -91,7 +95,7 @@ class CVaRVQE(FVQE):
 
     def run(self, *args, tau: int | None = None, **kwargs):
         """
-        FVQE.run with the CVaR objective. `tau` (FVQE's filter order) has no
-        effect here and is accepted only so both share their run kwargs.
+        SampledVQE.run with the CVaR objective. `tau` (FVQE's filter order)
+        has no effect here and is accepted only so both share their run kwargs.
         """
-        return super().run(*args, tau=tau, **kwargs)
+        return super().run(*args, **kwargs)
