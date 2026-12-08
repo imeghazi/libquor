@@ -7,6 +7,7 @@ NumpyFastRunner — bare-metal numpy statevector simulator for small circuits.
 import numpy as np
 
 from quantum_or_lib.core.circuit import QCircuit
+from quantum_or_lib.runners import _sampling
 from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit, Counts
 from quantum_or_lib.runners._hamiltonian import expectation_from_counts
 
@@ -17,9 +18,17 @@ class NumpyFastRunner(BaseRunner):
     Hyper-optimized for small parametric circuits (<15 qubits).
     """
 
-    def __init__(self):
-        """No configuration: the simulator is pure numpy."""
-        print("Backend: NumpyFastRunner")
+    def __init__(self, legacy_sampling: bool = False):
+        """
+        Args:
+            legacy_sampling: draw the samples from the global np.random
+                (MT19937), as before: reproduces earlier runs exactly.
+                Default: numpy's Generator over SFC64, one stream per point
+                seeded from np.random (runners/_sampling.py), ~2x faster;
+                np.random.seed still makes runs reproducible.
+        """
+        self.legacy_sampling = legacy_sampling
+        print("Backend: NumpyFastRunner" + (" (legacy sampling)" if legacy_sampling else ""))
         print("==================================")
 
     def compile(self, circuit: QCircuit) -> CompiledCircuit:
@@ -216,9 +225,10 @@ class NumpyFastRunner(BaseRunner):
 
         Each qubit stays in its own state (a, b) = amplitudes of |0> and |1>,
         one value per point: every single-qubit gate is applied to all the
-        points at once. Then one draw np.random.random((B, shots, q)), so
-        B points sample exactly what B one-point calls would (same random
-        sequence, same probabilities). Each point's outcomes are listed in
+        points at once. Then the bits, u < p: by default one generator per
+        point (_sampling.bernoulli_bits); with legacy_sampling, one draw
+        np.random.random((B, shots, q)). Either way B points sample exactly
+        what B one-point calls would. Each point's outcomes are listed in
         numeric order of the bitstring.
 
         Raises:
@@ -240,7 +250,10 @@ class NumpyFastRunner(BaseRunner):
             a[j], b[j] = m00 * a[j] + m01 * b[j], m10 * a[j] + m11 * b[j]
 
         probabilities = np.abs(b.T) ** 2  # (B, q)
-        bits = (np.random.random((B, shots, q)) < probabilities[:, None, :]).astype(np.uint8)
+        if self.legacy_sampling:
+            bits = (np.random.random((B, shots, q)) < probabilities[:, None, :]).astype(np.uint8)
+        else:
+            bits = _sampling.bernoulli_bits(probabilities, shots, _sampling.point_seeds(B))
 
         # Distinct outcomes of every point in one np.unique, on keys (point
         # index, packed bits): byte order = point first, then numeric order.
@@ -282,9 +295,10 @@ class NumpyFastRunner(BaseRunner):
 
         probabilities /= np.sum(probabilities)
 
-        sampled_indices = np.random.choice(
-            len(probabilities), size=shots, p=probabilities
-        )
+        if self.legacy_sampling:
+            sampled_indices = np.random.choice(len(probabilities), size=shots, p=probabilities)
+        else:
+            sampled_indices = _sampling.categorical(probabilities, shots, _sampling.point_seeds(1)[0])
 
         outcomes, counts_arr = np.unique(sampled_indices, return_counts=True)
         return {

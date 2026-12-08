@@ -68,11 +68,11 @@ Override `costs_from_bits` when the problem can decode bit arrays directly; it m
 
 ```python
 def costs_from_bits(self, bits):
-    tours = self.encoding.decode_batch(bits, self.n_cities)   # (B, n) tours, vectorized
-    if tours is None:                                         # encoding without a batch decoder
+    tours = self.encoding.decode_batch(bits, self.n_cities)   # (B, n) tours, compiled
+    if tours is None:                                         # no kernel (one-hot) or no numba
         return self.costs(<bits as strings>)
     return <tour lengths, summed edge by edge as in costs()>
 ```
 
-Miller's `decode_batch` is compiled with numba: about 0.6 µs per sample instead of 20 µs in Python, which is most of the speed-up reported in [Runners](runners.md#before-and-after).
+Every TSP encoding except one-hot has a numba kernel (`quantum_or_problems/problems/travelling_salesman/kernels/`, one module per encoding, all with the same `decode(bits, n_cities, ...)` entry point). `TSPEncoding.decode_batch` is the one entry point: it checks the bits, then calls the encoding's `_decode_batch`, which calls its kernel; without numba it returns None, the same for every encoding. At 42 cities, Miller decodes in about 1.2 µs per sample instead of 30 µs in Python, which is most of the speed-up reported in [Runners](runners.md#before-and-after).
 

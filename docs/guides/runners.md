@@ -29,7 +29,7 @@ Whether the points run one after the other or together is the runner's choice, m
 
 The conformance tests (`tests/runners/test_conformance.py`) check it on every backend:
 - for each point, the distribution against the reference simulator;
-- for the numpy runner, the exact identity with one call per point under the same `np.random` seed.
+- for the numpy runner, the exact identity with one call per point under the same `np.random` seed (with either sampler).
 
 `execute_compiled` also checks `shots > 0` for every runner.
 
@@ -61,12 +61,37 @@ A runner that can run several points faster than one by one overrides `_execute_
 
 `_simulate_density` keeps each qubit in its own state, with one value per point:
 1. each single-qubit gate is applied to all the points at once;
-2. it draws `np.random.random((B, shots, q))` in one call, which is the same sequence of random numbers as B single-point calls;
+2. it draws the bits, `u < p` for a uniform `u` (see [Sampling](#sampling-in-numpyfastrunner) below), so that B points sample what B single-point calls would;
 3. it lists each point's distinct outcomes in numeric order of the bitstring, with a single `np.unique`.
 
 One point and several points share one implementation, so the guarantee holds by construction. Entangling circuits go through the statevector, one point after the other.
 
 A future override could, for instance, send all the parameter bindings of a list to Aer in a single job. The algorithms would not change.
+
+### Sampling in `NumpyFastRunner`
+
+The runner only uses numpy's own, well-tested random generators: nothing in its sampling has to be reviewed to trust a result.
+
+| | Default | `NumpyFastRunner(legacy_sampling=True)` |
+|---|---|---|
+| Generator | `numpy.random.Generator` over `SFC64`, one per point | the global `np.random` (MT19937) |
+| Seeding | each point's seed is drawn from `np.random` | `np.random` itself |
+| Product state | `Generator.random((shots, q)) < p` per point | `np.random.random((B, shots, q)) < p` |
+| Statevector | `Generator.choice(2**q, shots, p=...)` | `np.random.choice(2**q, shots, p=...)` |
+| Use | every new run | reproducing runs made before the change, bit for bit |
+
+`SFC64` is one of the bit generators shipped with numpy (it passes the TestU01 and PractRand batteries) and the fastest of them here; numpy's default `PCG64` is ~10% slower. In both modes:
+- `np.random.seed(s)` makes a run reproducible;
+- a list of points gives exactly what one call per point gives: the default draws the B seeds in order from `np.random`, and B seeds drawn at once are the B seeds of B single draws.
+
+The two modes give different (statistically equivalent) samples. In an experiment spec: `runner: {name: numpy, legacy_sampling: true}`.
+
+| Sampling, 187 points × 200 shots × 93 qubits (one m = 29 FVQE iteration) | time |
+|---|---|
+| legacy (`np.random.random` + compare) | 16–25 ms |
+| default (SFC64 per point + compare) | 8.6 ms |
+
+The end-to-end references of `quantum-or-problems` (`tests/test_e2e_regression.py`) are checked with both: `e2e_golden.json.gz` (legacy, unchanged since before the switch) and `e2e_golden_sfc64.json.gz` (default).
 
 ## The same pattern for algorithms: `evaluate`
 
@@ -112,4 +137,4 @@ The results are identical; with `NumpyFastRunner`:
 | m = 29 (93 qubits) | 1.38 s | 0.096 s | ×14.4 |
 | m = 42 (151 qubits) | 3.70 s | 0.256 s | ×14.4 |
 
-These timings include the problem side: in `quantum-or-problems`, `TSPProblem.costs_from_bits` decodes with numba (`fast` extra; Miller in these timings, the other encodings except one-hot too). With a runner that runs the points one by one, only the problem side speeds things up.
+These timings include the problem side: in `quantum-or-problems`, `TSPProblem.costs_from_bits` decodes and sums the tour lengths with numba kernels (`fast` extra; Miller in these timings, every encoding except one-hot has one). With a runner that runs the points one by one, only the problem side speeds things up.
