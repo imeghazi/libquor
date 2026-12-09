@@ -128,6 +128,27 @@ def test_unmeasured_ancilla_restored_by_mcx(runner):
     assert runner.execute(qc, 50) == {"111100": 50}
 
 
+@pytest.mark.parametrize("on", [0, 1])
+def test_mcx_without_ancillas_is_applied_by_the_runner(runner, on):
+    # Many controls, no ancilla: the runner decides how to apply it.
+    n = 7
+    qc = QCircuit(n + 1, n + 1)
+    for q in range(n):
+        if on or q:
+            qc.x(q)
+    qc.mcx(list(range(n)), n)
+    qc.measure_all()
+    expected = ("1" if on else "0") + "1" * (n - 1) + str(on)
+    assert runner.execute(qc, 50) == {expected: 50}
+
+
+def test_mcx_with_no_control_is_x(runner):
+    qc = QCircuit(2, 2)
+    qc.mcx([], 1)
+    qc.measure_all()
+    assert runner.execute(qc, 50) == {"01": 50}
+
+
 @pytest.mark.parametrize("x, y", [(0, 0), (3, 2), (1, 3), (2, 2)])
 def test_adder_on_basis_states(runner, x, y):
     n = 2

@@ -18,7 +18,8 @@ Gate set (universal, no backend-specific gates):
     Single-qubit : h, x, y, z, rx, ry, rz, p
     Two-qubit    : cx, cp, swap
     Three-qubit  : ccx, cswap
-    Multi-ctrl   : mcx  (decomposed into cx/ccx — no backend mcx)
+    Multi-ctrl   : mcx  (abstract: each runner implements it, natively or by
+                        its own decomposition; ancillas are only a hint)
     Other        : barrier, measure, measure_all
 """
 
@@ -252,26 +253,43 @@ class QCircuit:
         self._instructions.append(Instruction("cswap", (control, a, b)))
 
     # ------------------------------------------------------------------
-    # Multi-controlled X  (decomposed — no backend-specific mcx)
+    # Multi-controlled X  (abstract — the runner decides how to apply it)
     # ------------------------------------------------------------------
 
     def mcx(self, controls: list[int], target: int, ancillas: list[int] | None = None):
         """
-        Multi-controlled X gate, decomposed into cx / ccx.
+        Multi-controlled X gate: flips target iff every control is |1⟩.
+
+        The IR keeps it as a single abstract gate; each runner decides how to
+        apply it. Simulators apply it natively (no decomposition, no ancilla);
+        runners that must decompose it (hardware) may use the ancillas to get a
+        shorter circuit (e.g. Qiskit's v-chain needs len(controls) - 2).
 
         Args:
-            controls: list of control qubit indices.
+            controls: control qubit indices (none: recorded as a plain X).
             target:   target qubit index.
-            ancillas: required when len(controls) > 2.
-                      Needs at least len(controls) - 2 ancilla qubits.
+            ancillas: optional hint: qubits guaranteed to be |0⟩ before and
+                      restored to |0⟩ after the gate, that a runner may borrow
+                      for its decomposition. Never required.
 
         Raises:
-            ValueError: if not enough ancillas provided.
-        """
-        all_qubits = tuple(controls) + (target,)
-        if ancillas:
-            all_qubits += tuple(ancillas)
+            ValueError: if a qubit appears twice among controls, target and
+                        ancillas.
 
+        Stored as Instruction("mcx", controls + (target,) + ancillas,
+        params=(len(controls),)); runners read it with BaseRunner._mcx_parts.
+        """
+        controls = tuple(controls)
+        ancillas = tuple(ancillas) if ancillas else ()
+        all_qubits = controls + (target,) + ancillas
+        if len(set(all_qubits)) != len(all_qubits):
+            raise ValueError(
+                f"mcx: controls {list(controls)}, target {target} and ancillas "
+                f"{list(ancillas)} must be distinct qubits."
+            )
+        if not controls:  # plain X: every runner has it as a 1-qubit gate
+            self._instructions.append(Instruction("x", (target,)))
+            return
         self._instructions.append(
             Instruction("mcx", all_qubits, params=(len(controls),))
         )
@@ -472,6 +490,47 @@ class QCircuit:
                 flat._instructions.append(inst)
 
         return flat
+
+    # Gates equal to their own inverse, and rotations inverted by negating
+    # their angle.
+    _SELF_INVERSE = frozenset(
+        {"h", "x", "y", "z", "cx", "ccx", "mcx", "swap", "cswap", "barrier"}
+    )
+    _ROTATIONS = frozenset({"rx", "ry", "rz", "p", "cp"})
+
+    def inverse(self, name: str | None = None) -> "QCircuit":
+        """
+        Return the inverse circuit (gates in reverse order, each inverted).
+
+        Typical use: compute / uncompute in oracles,
+            qc.append(compute, qubits)
+            qc.mcx(flags, out)
+            qc.append(compute.inverse(), qubits)
+
+        Args:
+            name: name of the inverse circuit. Default: "<name>_dg".
+
+        Returns:
+            New flat QCircuit (BoxInstructions are expanded).
+
+        Raises:
+            ValueError: if the circuit contains a measurement.
+        """
+        flat = self.flatten()
+        inv = QCircuit(name=name if name is not None else f"{self.name}_dg")
+        inv._num_qubits = self._num_qubits
+        inv._num_clbits = self._num_clbits
+        inv._registers = list(self._registers)
+        for inst in reversed(flat._instructions):
+            if inst.gate in self._SELF_INVERSE:
+                inv._instructions.append(inst)
+            elif inst.gate in self._ROTATIONS:
+                inv._instructions.append(
+                    Instruction(inst.gate, inst.qubits, tuple(-p for p in inst.params), inst.clbits)
+                )
+            else:
+                raise ValueError(f"inverse: gate {inst.gate!r} cannot be inverted.")
+        return inv
 
     # ------------------------------------------------------------------
     # Introspection

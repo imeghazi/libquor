@@ -113,33 +113,6 @@ def check_non_empty(register: list, name: str):
         raise ValueError(f"Register '{name}' must contain at least 1 qubit, got 0.")
 
 
-def check_ancillas_for_mcx(controls: list, ancillas, name: str = "ancillas"):
-    """
-    Checks that enough ancilla qubits are provided for MCX ladder decomposition.
-    MCX with n controls requires at least n-2 ancillas (for n > 2).
-
-    Args:
-        controls:  list of control qubits.
-        ancillas:  ancilla qubits provided (list or None).
-        name:      variable name used in the error message.
-
-    Returns:
-        None
-
-    Raises:
-        ValueError: if not enough ancillas are provided.
-    """
-    needed = len(controls) - 2
-    if needed <= 0:
-        return
-    count = len(ancillas) if ancillas is not None else 0
-    if count < needed:
-        raise ValueError(
-            f"MCX with {len(controls)} controls requires at least {needed} "
-            f"ancilla qubit(s) in '{name}', got {count}."
-        )
-
-
 def check_popcount_accumulator(a: list, b: list, name_b: str = "b"):
     """
     Checks that the accumulator register b is large enough to hold the

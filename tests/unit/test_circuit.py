@@ -115,6 +115,48 @@ def test_mcx_records_controls_target_ancillas():
     assert float(inst.params[0]) == 3
 
 
+def test_mcx_ancillas_are_optional_and_distinct():
+    qc = QCircuit(6)
+    qc.mcx([0, 1, 2, 3, 4], 5)  # no ancilla needed
+    assert qc.instructions[0].qubits == (0, 1, 2, 3, 4, 5)
+    with pytest.raises(ValueError):
+        qc.mcx([0, 1], 1)
+    with pytest.raises(ValueError):
+        qc.mcx([0, 1], 2, ancillas=[0])
+
+
+def test_inverse_reverses_and_negates_rotations():
+    from support.reference import classical_run
+
+    qc = QCircuit(3, name="u")
+    qc.x(0)
+    qc.cx(0, 1)
+    qc.rz("g", 2)
+    qc.mcx([0, 1], 2)
+    inv = qc.inverse()
+    assert inv.name == "u_dg"
+    gates = [i.gate for i in inv.instructions]
+    assert gates == ["mcx", "rz", "cx", "x"]
+    assert inv.bind({"g": 0.5}).instructions[1].params[0] == -0.5
+
+    rev = QCircuit(3)
+    rev.x(0)
+    rev.cx(0, 1)
+    rev.ccx(0, 1, 2)
+    both = QCircuit(3)
+    both.append(rev, [0, 1, 2])
+    both.append(rev.inverse(), [0, 1, 2])
+    for bits in ([0, 0, 0], [1, 0, 1], [1, 1, 0]):
+        assert classical_run(both, bits) == bits
+
+
+def test_inverse_rejects_measurements():
+    qc = QCircuit(1, 1)
+    qc.measure(0, 0)
+    with pytest.raises(ValueError):
+        qc.inverse()
+
+
 def test_repr_mentions_free_parameters():
     qc = QCircuit(1, name="x")
     qc.rz("g", 0)

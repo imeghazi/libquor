@@ -75,6 +75,8 @@ from quantum_or_lib.core.parameter import Parameter
 qc.rz(Parameter("gamma_0") * 2.0, 3)
 ```
 
+**Multi-controlled X is abstract.** `qc.mcx(controls, target)` stays one gate in the IR; each runner applies it with its own implementation (numpy: native flip, Aer/IBM/Matcha: Qiskit `MCXGate` and its transpiler synthesis, myQLM: `X.ctrl(n)`, PennyLane: `MultiControlledX`). Ancillas are never required: `qc.mcx(controls, target, ancillas=...)` only passes clean qubits as a hint a runner may use. `qc.inverse()` returns the inverse circuit, for compute / uncompute oracles.
+
 **Problem repos own the modelling.** The lib does not include problem implementations. Each problem lives in its own repo and inherits from `QuantumOptimizationProblem` plus the algorithm mixins it supports.
 
 **Strategy pattern throughout.** Algorithms accept callables — state preparation, ansatz, optimizer, cost function — so the problem repo controls all problem-specific logic without modifying the lib.
@@ -181,7 +183,7 @@ class MyProblem(QuantumOptimizationProblem, QMFMixin, QAOAMixin):
         return ...
 
     def get_ancillas(self) -> list:
-        # Qubit indices available to borrow (must be |0⟩ after the oracle)
+        # Optional (default []): clean qubits a runner may borrow to decompose MCX
         return ...
 
     def get_grover_oracle(self, threshold=None) -> QCircuit:       # QMFMixin

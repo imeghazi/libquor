@@ -142,7 +142,7 @@ def apply_cadd(qc: QCircuit, ctrl, c: list, a: list, b: list, ancillas: list = N
         c:        carry register, must contain exactly 1 qubit.
         a:        value register, n qubits.
         b:        accumulator register, must contain at least len(a)+1 qubits.
-        ancillas: ancilla qubits for MCX decomposition.
+        ancillas: optional hint: clean qubits a runner may borrow to decompose MCX.
                   The final MCX uses 2 controls, so no ancillas are needed
                   unless the controlled MAJ/UMA gates require them.
 
@@ -178,7 +178,7 @@ def apply_un_cadd(qc: QCircuit, ctrl, c: list, a: list, b: list, ancillas: list 
         c:        carry register, must contain exactly 1 qubit.
         a:        value register, n qubits.
         b:        accumulator register, must contain at least len(a)+1 qubits.
-        ancillas: ancilla qubits for MCX decomposition.
+        ancillas: optional hint: clean qubits a runner may borrow to decompose MCX.
 
     Returns:
         None. Modifies qc in place.

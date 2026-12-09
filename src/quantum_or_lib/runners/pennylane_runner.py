@@ -230,8 +230,10 @@ class PennyLaneRunner(BaseRunner):
                 elif gate == "ccx":
                     qml.Toffoli(wires=q_args)
                 elif gate == "mcx":
-                    controls, target = self._mcx_wires(inst)
-                    qml.MultiControlledX(wires=controls + [target])
+                    controls, target, ancillas = self._mcx_parts(inst)
+                    qml.MultiControlledX(
+                        wires=controls + [target], work_wires=ancillas or None
+                    )
                 elif gate == "cswap":
                     qml.CSWAP(wires=q_args)
 

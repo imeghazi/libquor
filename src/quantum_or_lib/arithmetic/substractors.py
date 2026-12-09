@@ -142,7 +142,7 @@ def apply_csubs(qc: QCircuit, ctrl, c: list, a: list, b: list, ancillas: list = 
         c:        carry register, must contain exactly 1 qubit.
         a:        value register (subtrahend), n qubits.
         b:        accumulator register, must contain at least len(a)+1 qubits.
-        ancillas: ancilla qubits for MCX decomposition.
+        ancillas: optional hint: clean qubits a runner may borrow to decompose MCX.
 
     Returns:
         None. Modifies qc in place.
@@ -178,7 +178,7 @@ def apply_un_csubs(
         c:        carry register, must contain exactly 1 qubit.
         a:        value register (subtrahend), n qubits.
         b:        accumulator register, must contain at least len(a)+1 qubits.
-        ancillas: ancilla qubits for MCX decomposition.
+        ancillas: optional hint: clean qubits a runner may borrow to decompose MCX.
 
     Returns:
         None. Modifies qc in place.

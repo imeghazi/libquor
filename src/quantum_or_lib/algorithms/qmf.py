@@ -252,7 +252,7 @@ class QMF(BaseAlgorithm):
         Args:
             qc:       QCircuit to append gates to.
             n:        number of decision qubits.
-            ancillas: ancilla qubits for MCX decomposition.
+            ancillas: optional hint: clean qubits a runner may borrow for the MCX.
 
         Returns:
             None. Modifies qc in place.
@@ -260,8 +260,10 @@ class QMF(BaseAlgorithm):
         for i in range(n):
             qc.h(i)
             qc.x(i)
+        controls = list(range(n - 1))
+        hint = [a for a in (ancillas or []) if a >= n][: max(0, len(controls) - 2)]
         qc.h(n - 1)
-        qc.mcx(list(range(n - 1)), n - 1, ancillas)
+        qc.mcx(controls, n - 1, hint)
         qc.h(n - 1)
         for i in range(n):
             qc.x(i)

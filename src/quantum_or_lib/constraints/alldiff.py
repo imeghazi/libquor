@@ -27,7 +27,6 @@ from quantum_or_lib.core.circuit import QCircuit
 from quantum_or_lib.arithmetic.comparators import apply_neq
 from quantum_or_lib.arithmetic._validation import (
     check_positive,
-    check_ancillas_for_mcx,
 )
 
 
@@ -68,7 +67,7 @@ def apply_all_diff(
     n_var: int,
     size_var: int,
     neq_ancillas: list,
-    mcx_ancillas: list,
+    mcx_ancillas: list | None,
     output,
 ):
     """
@@ -84,7 +83,7 @@ def apply_all_diff(
         size_var:     number of qubits per variable.
         neq_ancillas: ancilla qubits to store pairwise neq results.
                       Must contain at least n_var*(n_var-1)/2 qubits.
-        mcx_ancillas: ancilla qubits for the final MCX decomposition.
+        mcx_ancillas: optional hint: clean qubits a runner may borrow to decompose MCX.
         output:       output qubit, flipped iff all variables are distinct.
 
     Returns:
@@ -94,7 +93,6 @@ def apply_all_diff(
         ValueError: if n_var < 2.
         ValueError: if size_var <= 0.
         ValueError: if neq_ancillas has fewer than n_var*(n_var-1)/2 qubits.
-        ValueError: if not enough mcx_ancillas for the final MCX.
     """
     if n_var < 2:
         raise ValueError(f"all_diff requires at least 2 variables, got {n_var}.")
@@ -106,7 +104,6 @@ def apply_all_diff(
             f"all_diff needs at least {n_pairs} neq ancilla qubits "
             f"for {n_var} variables, got {len(neq_ancillas)}."
         )
-    check_ancillas_for_mcx(neq_ancillas[:n_pairs], mcx_ancillas, "mcx_ancillas")
 
     # Phase 1: compute pairwise neq into ancillas
     k = 0
@@ -128,7 +125,7 @@ def apply_un_all_diff(
     n_var: int,
     size_var: int,
     neq_ancillas: list,
-    mcx_ancillas: list,
+    mcx_ancillas: list | None,
     output,
 ):
     """
@@ -141,7 +138,7 @@ def apply_un_all_diff(
         n_var:        number of variables.
         size_var:     number of qubits per variable.
         neq_ancillas: ancilla qubits holding the pairwise neq results.
-        mcx_ancillas: ancilla qubits for MCX decomposition.
+        mcx_ancillas: optional hint: clean qubits a runner may borrow to decompose MCX.
         output:       output qubit to uncompute.
 
     Returns:
@@ -151,7 +148,6 @@ def apply_un_all_diff(
         ValueError: if n_var < 2.
         ValueError: if size_var <= 0.
         ValueError: if neq_ancillas has fewer than n_var*(n_var-1)/2 qubits.
-        ValueError: if not enough mcx_ancillas for the final MCX.
     """
     if n_var < 2:
         raise ValueError(f"un_all_diff requires at least 2 variables, got {n_var}.")
@@ -163,7 +159,6 @@ def apply_un_all_diff(
             f"un_all_diff needs at least {n_pairs} neq ancilla qubits "
             f"for {n_var} variables, got {len(neq_ancillas)}."
         )
-    check_ancillas_for_mcx(neq_ancillas[:n_pairs], mcx_ancillas, "mcx_ancillas")
 
     # Phase 1: uncompute AND (MCX is self-inverse)
     qc.mcx(neq_ancillas[:n_pairs], output, mcx_ancillas)
@@ -199,7 +194,7 @@ def all_diff(
     Args:
         n_var:        number of variables.
         size_var:     number of qubits per variable.
-        mcx_ancillas: external ancilla qubits for MCX decomposition.
+        mcx_ancillas: optional hint: clean qubits a runner may borrow to decompose MCX.
         name:         circuit name.
 
     Returns:
@@ -235,7 +230,7 @@ def un_all_diff(
     Args:
         n_var:        number of variables.
         size_var:     number of qubits per variable.
-        mcx_ancillas: external ancilla qubits for MCX decomposition.
+        mcx_ancillas: optional hint: clean qubits a runner may borrow to decompose MCX.
         name:         circuit name.
 
     Returns:

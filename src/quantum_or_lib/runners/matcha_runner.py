@@ -144,6 +144,7 @@ class MatchaRunner(BaseRunner):
             elif gate == "ccx":
                 native_qc.ccx(*q_args)
             elif gate == "mcx":
+                # Simulator: applied natively, the ancilla hint is not needed.
                 controls, target = self._mcx_wires(inst)
                 native_qc.mcx(controls, target)
             elif gate == "cswap":
