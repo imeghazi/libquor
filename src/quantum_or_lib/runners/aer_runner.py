@@ -16,6 +16,11 @@ from quantum_or_lib.core.circuit import QCircuit
 from quantum_or_lib.utils.optional import require
 
 
+# max_memory_mb given to Aer's MPS simulator when the user sets none: large
+# enough to disable its (very pessimistic) pre-run memory check.
+_MPS_UNCHECKED_MEMORY_MB = 10**12
+
+
 class AerRunner(BaseRunner):
     """
     Local Qiskit Aer simulator runner.
@@ -123,6 +128,12 @@ class AerRunner(BaseRunner):
 
         if self.backend.name == "aer_simulator_matrix_product_state":
             self.backend.set_max_qubits(flat.num_qubits)
+            # Aer's pre-run MPS memory estimate assumes every 2-qubit gate may
+            # double a bond dimension, so deep circuits are refused (e.g. 10^11
+            # MB for a Grover oracle actually using a few hundred MB). Skip the
+            # check unless the user set a limit.
+            if not self.args.get("max_memory_mb"):
+                self.backend.set_options(max_memory_mb=_MPS_UNCHECKED_MEMORY_MB)
 
         native_qc = QuantumCircuit(flat.num_qubits, flat.num_clbits)
         param_map = {}
