@@ -1,7 +1,7 @@
 """
 quantum_or_lib/runners/numpy_runner.py
 
-NumpyFastRunner — bare-metal numpy statevector simulator for small circuits.
+NumpyFastRunner — bare-metal numpy simulator for small circuits.
 
 Three simulation paths, chosen per circuit:
     product state  (no multi-qubit gate)   -> per-qubit amplitudes, all points at once

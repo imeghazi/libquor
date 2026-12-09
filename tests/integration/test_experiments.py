@@ -209,6 +209,22 @@ def test_ilp_solves_maxcut():
     assert prob.cost(res["decoded"]) == prob.solve_exactly()["cost"] == 2
 
 
+def test_pyomo_solver_reports_an_infeasible_model():
+    """appsi_highs raises on an infeasible model unless solutions are loaded by hand."""
+    pyo = pytest.importorskip("pyomo.environ")
+    pytest.importorskip("highspy")
+    from quantum_or_lib.classical_solvers import PyomoSolver
+
+    model = pyo.ConcreteModel()
+    model.x = pyo.Var(domain=pyo.Binary)
+    model.objective = pyo.Objective(expr=model.x)
+    model.infeasible = pyo.Constraint(expr=model.x >= 2)
+    with quiet():
+        res = PyomoSolver().solve(model, output_level=OutputLevel.SILENT)
+    assert res["status"] == "Infeasible"
+    assert res["objective"] is None
+
+
 @pytest.mark.xfail(
     strict=True,
     reason="BUG Experiment._run_ilp reads result['cost'] but PyomoSolver/solve_ilp "

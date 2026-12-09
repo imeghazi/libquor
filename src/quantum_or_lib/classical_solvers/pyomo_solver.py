@@ -76,11 +76,16 @@ class PyomoSolver(BaseILPSolver):
             print(f"Time limit: {self._time_limit}s")
 
         start = time.time()
-        results = solver.solve(model, tee=show_debug, options=options or None)
+        # load_solutions=False: some interfaces (appsi_highs) raise on an
+        # infeasible model instead of reporting it; load what was found.
+        results = solver.solve(model, tee=show_debug, options=options or None, load_solutions=False)
         elapsed = time.time() - start
+        has_solution = len(getattr(results, "solution", ())) > 0
+        if has_solution:
+            model.solutions.load_from(results)
 
         status = self._standardize_status(results, pyo)
-        objective = self._extract_objective_value(model, pyo)
+        objective = self._extract_objective_value(model, pyo) if has_solution else None
         variables = self._extract_variables(model)
 
         result = {
