@@ -45,7 +45,18 @@ def expectation_from_counts(counts: dict, hamiltonian: list) -> float:
 
     Returns:
         Estimated expectation value as a float.
+
+    Raises:
+        ValueError: if a term contains 'X' or 'Y': Z-basis counts cannot
+                    estimate it (use an exact / estimator-based expectation).
     """
+    for _, pauli_str in hamiltonian:
+        if "X" in pauli_str or "Y" in pauli_str:
+            raise ValueError(
+                f"Cannot estimate non-diagonal term {pauli_str!r} from Z-basis "
+                f"counts; use a runner with an exact expectation value."
+            )
+
     total = sum(counts.values())
     if total == 0:
         return 0.0

@@ -7,6 +7,7 @@ Not part of the public API.
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from typing import final
 
 import numpy as np
 from tqdm import tqdm
@@ -82,27 +83,54 @@ class VariationalAlgorithm(BaseAlgorithm):
     Base class for algorithms driven by an evaluate(theta) -> EvalResult
     function passed to an optimizer (FVQE, QAOA, VQE).
 
-    Subclasses implement `evaluate()` (algorithm-specific cost/objective
-    computation from measurement counts) and reuse `_optimize()`, which
-    runs the shared optimizer loop: circuit-execution counting, history
-    logging, and calling into the optimizer. This guarantees circuit
-    execution counts are always correct regardless of which optimizer or
-    gradient estimator is used, since every path to the runner goes
-    through the same wrapped `evaluate`.
+    evaluate() accepts one parameter array or several (a list, or a 2-D
+    array with one point per row), like runner.execute_compiled: several
+    points give the list of what one call per point would give, in order.
+    Subclasses implement `_evaluate(thetas)` for a (B, n_params) array, and
+    may run the points together (FVQE: one execute_compiled for all of
+    them) or one by one (QAOA, VQE).
+
+    `_optimize()` runs the shared optimizer loop: circuit-execution
+    counting, history logging, and calling into the optimizer. This
+    guarantees circuit execution counts are always correct regardless of
+    which optimizer or gradient estimator is used, since every path to the
+    runner goes through the same wrapped `evaluate` (one execution per
+    point).
     """
 
-    @abstractmethod
-    def evaluate(self, theta: np.ndarray) -> EvalResult:
+    #: Keep the measurement counts of every iteration in
+    #: histories["counts_history"]. Large on long runs (one counts dict per
+    #: iteration, held in memory until run() returns); Experiment sets it
+    #: from metrics.counts_history so unrecorded counts are never kept.
+    record_counts_history: bool = True
+
+    @final
+    def evaluate(self, theta: np.ndarray | list) -> EvalResult | list[EvalResult]:
         """
         Executes the circuit for the given parameters and returns the
         objective value plus any algorithm-specific extras.
 
         Args:
-            theta: parameter array.
+            theta: parameter array, or several (a list of arrays or a 2-D
+                   array, one point per row).
 
         Returns:
             EvalResult with cost, best_cost, counts, and extra populated
-            as relevant to the algorithm.
+            as relevant to the algorithm; for several points, the list of
+            EvalResults, in order.
+        """
+        thetas = np.asarray(theta, dtype=float)
+        if thetas.ndim == 1:
+            return self._evaluate(thetas[None, :])[0]
+        return self._evaluate(thetas)
+
+    @abstractmethod
+    def _evaluate(self, thetas: np.ndarray) -> list[EvalResult]:
+        """
+        evaluate() at every row of thetas, (B, n_params), in order.
+
+        Returns:
+            One EvalResult per row.
         """
 
     def _optimize(
@@ -117,6 +145,7 @@ class VariationalAlgorithm(BaseAlgorithm):
         show_verbose: bool,
         show_debug: bool,
         extra_log: Callable | None = None,
+        plateau: str = "energy",
     ) -> tuple[np.ndarray, dict]:
         """
         Runs the shared optimizer loop, wrapping self.evaluate to count
@@ -133,11 +162,15 @@ class VariationalAlgorithm(BaseAlgorithm):
             extra_log:      optional callable(result) invoked inside the
                             callback for algorithm-specific logging (e.g.
                             printing filtered_F for FVQE).
+            plateau:        plateau metric ("energy" or "best"), forwarded
+                            to the optimizer only when not "energy", so
+                            custom optimizers without the argument still work.
 
         Returns:
             (optimal_params, histories) where histories is a dict with
-            keys "energy_history", "counts_history", "best_cost_history",
-            "n_circuit_executions_history".
+            keys "energy_history", "best_cost_history",
+            "n_circuit_executions_history" and, if record_counts_history,
+            "counts_history".
         """
         energy_history = []
         counts_history = []
@@ -148,8 +181,8 @@ class VariationalAlgorithm(BaseAlgorithm):
         last_count = {"n": 0}
 
         def counted_evaluate(theta):
-            """Evaluate theta and count it as one circuit execution."""
-            exec_counter["n"] += 1
+            """Evaluate one point or several, counting one circuit execution per point."""
+            exec_counter["n"] += 1 if np.ndim(theta) == 1 else len(theta)
             return self.evaluate(theta)
 
         def log_callback(theta, result):
@@ -159,7 +192,8 @@ class VariationalAlgorithm(BaseAlgorithm):
             last_count["n"] = current
 
             energy_history.append(result.cost)
-            counts_history.append(result.counts)
+            if self.record_counts_history:
+                counts_history.append(result.counts)
             best_cost_history.append(result.best_cost)
             pbar.set_postfix(avg=f"{result.cost:.3f}")
             if show_verbose:
@@ -176,12 +210,14 @@ class VariationalAlgorithm(BaseAlgorithm):
             tol=tol,
             patience=patience,
             min_iterations=min_iterations,
+            **({} if plateau == "energy" else {"plateau": plateau}),
         )
 
         histories = {
             "energy_history": energy_history,
-            "counts_history": counts_history,
             "best_cost_history": best_cost_history,
             "n_circuit_executions_history": n_circuit_executions_history,
         }
+        if self.record_counts_history:
+            histories["counts_history"] = counts_history
         return optimal_params, histories

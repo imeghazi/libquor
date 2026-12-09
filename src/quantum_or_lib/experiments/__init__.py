@@ -18,6 +18,7 @@ from quantum_or_lib.experiments.config import (
 from quantum_or_lib.experiments.experiment import (
     Experiment,
     WorkItem,
+    derive_run_seed,
     find_manifest,
     manifest_path,
 )
@@ -36,6 +37,7 @@ __all__ = [
     "manifest_path",
     "Experiment",
     "WorkItem",
+    "derive_run_seed",
     "AlgorithmConfig",
     "MetricsConfig",
     "OutputFormat",

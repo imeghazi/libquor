@@ -11,12 +11,22 @@ primitives serve run records and any other record kind alike.
 
 import json
 import os
+import uuid
 import warnings
 
 import polars as pl
 
 from quantum_or_lib.io.format import OutputFormat, infer_format
 from quantum_or_lib.io.naming import build_path
+
+
+def unique_tmp_path(path: str) -> str:
+    """
+    Temporary path next to `path`, unique to this process and call: several
+    processes (SLURM tasks) writing the same file atomically must not share
+    a temporary file, or one's os.replace() removes it under the other.
+    """
+    return f"{path}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
 
 
 class CsvFidelityWarning(UserWarning):
@@ -42,16 +52,20 @@ def write_frame(df, path, fmt=OutputFormat.PARQUET, *, nested_columns=()):
     Raises:
         ValueError: if fmt is not supported.
     """
-    tmp = path + ".tmp"
-    if fmt == OutputFormat.PARQUET:
-        df.write_parquet(tmp)
-    elif fmt == OutputFormat.CSV:
-        _write_csv(df, tmp, nested_columns)
-    elif fmt == OutputFormat.JSON:
-        df.write_json(tmp)
-    else:
+    if fmt not in (OutputFormat.PARQUET, OutputFormat.CSV, OutputFormat.JSON):
         raise ValueError(f"Unsupported output format: {fmt}")
-    os.replace(tmp, path)
+    tmp = unique_tmp_path(path)
+    try:
+        if fmt == OutputFormat.PARQUET:
+            df.write_parquet(tmp)
+        elif fmt == OutputFormat.CSV:
+            _write_csv(df, tmp, nested_columns)
+        else:
+            df.write_json(tmp)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 def _to_json(value) -> str:

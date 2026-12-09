@@ -167,7 +167,7 @@ class MatchaRunner(BaseRunner):
 
         return CompiledCircuit(native=native_qc, param_map=param_map)
 
-    def execute_compiled(
+    def _execute(
         self, compiled: CompiledCircuit, params: dict[str, float], shots: int
     ) -> dict[str, int]:
         """Executes a bound pre-compiled circuit on Matcha Tea."""

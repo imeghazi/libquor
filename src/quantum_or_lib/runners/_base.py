@@ -14,15 +14,31 @@ Execution model:
     they simply call compile() then the compiled variant with empty params.
     Runners must never override them.
 
+execute_compiled accepts one parameter dict or a list of them (several
+points of the same circuit, e.g. FVQE's parameter-shift points):
+
+    counts      = runner.execute_compiled(compiled, params, shots)          # Counts
+    counts_list = runner.execute_compiled(compiled, [p1, p2, ...], shots)   # list[Counts]
+
+A list gives exactly what one call per point would give, in order. By
+default the points run one after the other; a runner that can run several
+at once overrides _execute_points (NumpyFastRunner: one vectorized draw for
+product-state circuits). See docs/guides/runners.md.
+
 Subclasses must implement:
     compile(circuit)                              -> CompiledCircuit
-    execute_compiled(compiled, params, shots)     -> dict[str, int]
+    _execute(compiled, params, shots)             -> dict[str, int]  (one point)
     expectation_value_compiled(compiled, params, hamiltonian) -> float
+and may override:
+    _execute_points(compiled, params_list, shots) -> list[Counts]
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, final
+
+import numpy as np
 
 from quantum_or_lib.core.circuit import QCircuit
 
@@ -40,6 +56,95 @@ class CompiledCircuit:
 
     native: Any
     param_map: dict[str, Any] = field(default_factory=dict)
+
+
+class Counts(Mapping[str, int]):
+    """
+    Outcomes of one circuit execution, as returned by execute_compiled.
+
+    Stored in the form the runner produced, either {bitstring: occurrences}
+    or a bit array with the occurrences; the other form is built on first
+    access, then cached. Both forms list the outcomes in the same order.
+
+    Read it as a mapping {bitstring: occurrences} (read-only: counts[b],
+    keys(), items(), ==, ...) or through the array views, the same for
+    every runner:
+        bits: (len, n_bits) uint8, bits[u, j] = character j of the u-th
+              bitstring. Lets a problem decode the outcomes without
+              parsing the strings (FVQEMixin.costs_from_bits).
+        occ:  (len,) int64, occurrences of each outcome.
+    to_dict() gives a plain dict (e.g. for JSON).
+    """
+
+    __slots__ = ("_dict", "_bits", "_occ")
+
+    def __init__(
+        self,
+        counts: Mapping[str, int] | None = None,
+        *,
+        bits: np.ndarray | None = None,
+        occ: np.ndarray | None = None,
+    ):
+        if (bits is None) != (occ is None):
+            raise ValueError("Counts: give bits and occ together.")
+        if bits is not None:
+            if counts is not None:
+                raise ValueError("Counts: give either counts or (bits, occ), not both.")
+            if len(bits) != len(occ):
+                raise ValueError(f"Counts: {len(bits)} rows of bits but {len(occ)} occurrences.")
+            self._dict = None
+        else:
+            self._dict = dict(counts) if counts is not None else {}
+        self._bits, self._occ = bits, occ
+
+    @property
+    def bits(self) -> np.ndarray:
+        if self._bits is None:
+            keys = list(self._dict)
+            width = len(keys[0]) if keys else 0
+            raw = np.frombuffer("".join(keys).encode("ascii"), dtype=np.uint8)
+            self._bits = (raw.reshape(len(keys), width) - ord("0")).astype(np.uint8)
+        return self._bits
+
+    @property
+    def occ(self) -> np.ndarray:
+        if self._occ is None:
+            self._occ = np.fromiter(self._dict.values(), dtype=np.int64, count=len(self._dict))
+        return self._occ
+
+    def to_dict(self) -> dict[str, int]:
+        """A plain dict {bitstring: occurrences} (a new one at each call)."""
+        return dict(self._mapping())
+
+    def _mapping(self) -> dict[str, int]:
+        if self._dict is None:
+            self._dict = dict(zip(bitstrings(self._bits), self._occ.tolist()))
+        return self._dict
+
+    def __getitem__(self, key: str) -> int:
+        return self._mapping()[key]
+
+    def __iter__(self):
+        return iter(self._mapping())
+
+    def __len__(self) -> int:
+        return len(self._occ) if self._dict is None else len(self._dict)
+
+    def __repr__(self) -> str:
+        return f"Counts({self._mapping()!r})"
+
+
+def bitstrings(bits: np.ndarray) -> list[str]:
+    """
+    Rows of a (N, n_bits) bit array as '0'/'1' strings, in order: one
+    decode of the whole array, then one slice per row (much faster than one
+    conversion per row).
+    """
+    if len(bits) == 0:
+        return []
+    width = bits.shape[1]
+    text = (np.asarray(bits, dtype=np.uint8) + ord("0")).tobytes().decode("ascii")
+    return [text[i : i + width] for i in range(0, len(text), width)]
 
 
 class BaseRunner(ABC):
@@ -72,29 +177,57 @@ class BaseRunner(ABC):
         """
         pass
 
-    @abstractmethod
+    @final
     def execute_compiled(
         self,
         compiled: CompiledCircuit,
-        params: dict[str, float],
+        params: dict[str, float] | list[dict[str, float]],
         shots: int,
-    ) -> dict[str, int]:
+    ) -> Counts | list[Counts]:
         """
-        Execute a pre-compiled circuit with concrete parameter values.
+        Execute a pre-compiled circuit with concrete parameter values, at one
+        point or at several.
+
+        A list of parameter dicts gives exactly what one call per dict would
+        give, in order: same samples, each Counts in the same key order.
+        Whether the points run one by one or together is the runner's choice
+        (_execute_points); the result is the same.
 
         Args:
             compiled: CompiledCircuit produced by compile().
-            params:   symbolic name → float for all unbound parameters.
-                      Pass {} for concrete circuits.
-            shots:    number of times to sample.
+            params:   symbolic name → float for all unbound parameters
+                      ({} for concrete circuits), or a list of such dicts.
+            shots:    number of times to sample (per point).
 
         Returns:
-            Dict mapping bitstring → count. Example: {'00': 512, '11': 512}
+            Counts {bitstring: count}, e.g. {'00': 512, '11': 512}, or a list
+            of Counts, one per parameter dict.
 
         Raises:
             ValueError: if shots <= 0.
             ValueError: if a required parameter is missing from params.
         """
+        if shots <= 0:
+            raise ValueError(f"shots must be positive, got {shots}.")
+        if isinstance(params, dict):
+            return self._execute_points(compiled, [params], shots)[0]
+        return self._execute_points(compiled, list(params), shots)
+
+    def _execute_points(
+        self, compiled: CompiledCircuit, params_list: list[dict[str, float]], shots: int
+    ) -> list[Counts]:
+        """
+        execute_compiled at several points. This default runs them one by one
+        (_execute); a runner that can run them together overrides it, with
+        the same samples in the same order (tests/runners/test_conformance.py).
+        """
+        return [Counts(self._execute(compiled, params, shots)) for params in params_list]
+
+    @abstractmethod
+    def _execute(
+        self, compiled: CompiledCircuit, params: dict[str, float], shots: int
+    ) -> dict[str, int]:
+        """Execute at one point: counts {bitstring: occurrences} (see execute_compiled)."""
         pass
 
     @abstractmethod
@@ -120,7 +253,7 @@ class BaseRunner(ABC):
         pass
 
     @final
-    def execute(self, circuit: QCircuit, shots: int) -> dict[str, int]:
+    def execute(self, circuit: QCircuit, shots: int) -> Counts:
         """Execute a concrete circuit. Compiles then runs with empty params."""
         return self.execute_compiled(self.compile(circuit), {}, shots)
 

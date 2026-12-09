@@ -57,8 +57,10 @@ class QAOAMixin(ABC):
         Returns the mixer Hamiltonian as a list of (coefficient, pauli_string) tuples.
 
         Default: standard transverse-field X mixer — one X term per qubit.
-        Override to use a custom mixer such as an XY-mixer for
-        subspace-preserving QAOA or constrained search spaces.
+        Override to use any Pauli-string mixer, e.g. an XY-mixer for
+        subspace-preserving QAOA (see primitives.mixers.xy_mixer). Terms that
+        pairwise commute are applied exactly; otherwise QAOA applies them in
+        the given order (one Trotter step per layer).
 
         Args:
             None

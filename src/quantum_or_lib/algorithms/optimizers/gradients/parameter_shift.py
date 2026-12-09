@@ -29,20 +29,29 @@ class ParameterShift(BaseGradientEstimator):
         """
         Estimates the gradient via the shift rule: for each parameter,
         evaluates the objective at theta_i ± pi/2 and takes half the
-        difference.
+        difference, d/dtheta_i f = (f(theta_i + pi/2) - f(theta_i - pi/2)) / 2
+        (exact for generators with eigenvalues ±1/2, e.g. RY(theta)).
 
         Args:
-            evaluator: callable(theta) -> EvalResult.
+            evaluator: callable(thetas) -> list[EvalResult] on a list of
+                       points, like VariationalAlgorithm.evaluate: the 2n
+                       shifted points (+0, -0, +1, -1, ...) are passed in
+                       one call, which FVQE executes in one
+                       runner.execute_compiled.
             theta:     point at which to estimate the gradient.
             key:       "cost" or an EvalResult.extra key to differentiate.
 
         Returns:
             Gradient array, same shape as theta.
         """
-        grad = np.zeros_like(theta)
+        points = []
         for i in range(len(theta)):
             t_plus, t_minus = theta.copy(), theta.copy()
             t_plus[i] += math.pi / 2
             t_minus[i] -= math.pi / 2
-            grad[i] = _value(evaluator(t_plus), key) - _value(evaluator(t_minus), key)
+            points += [t_plus, t_minus]
+        results = evaluator(points)
+        grad = np.zeros_like(theta)
+        for i in range(len(theta)):
+            grad[i] = 0.5 * (_value(results[2 * i], key) - _value(results[2 * i + 1], key))
         return grad

@@ -25,6 +25,8 @@ Example:
 """
 
 from abc import ABC, abstractmethod
+
+import numpy as np
 from quantum_or_lib.core.circuit import QCircuit
 from math import pi
 
@@ -53,6 +55,42 @@ class FVQEMixin(ABC):
             [(1.0, 'ZZI'), (-0.5, 'IZI'), (0.25, 'IIZ')]
         """
         pass
+
+    def costs(self, bitstrings: list[str]) -> list[float]:
+        """
+        Cost of each bitstring, cost(decode(b)), in order. FVQE calls it once
+        per measured batch. Override with a vectorized version when the
+        problem can do better than one call per bitstring.
+
+        Args:
+            bitstrings: measured bitstrings.
+
+        Returns:
+            Costs in the same order (any sequence of floats).
+        """
+        return [self.cost(self.decode(b)) for b in bitstrings]
+
+    def costs_from_bits(self, bits: np.ndarray) -> list[float]:
+        """
+        costs() of bitstrings given as a bit array: FVQE costs the outcomes
+        of runner.execute_compiled through this method, on their bits
+        (Counts.bits), without parsing the bitstrings.
+
+        This default turns the rows into bitstrings and calls costs().
+        Override it when the problem can decode bit arrays directly (e.g.
+        TSPProblem with a vectorized encoding), with the same values.
+
+        Args:
+            bits: (B, n_bits) uint8 array, bits[b, j] = character j of
+                  bitstring b.
+
+        Returns:
+            B costs, in row order (any sequence of floats).
+        """
+        if len(bits) == 0:
+            return []
+        chars = np.ascontiguousarray(np.asarray(bits, dtype=np.uint8) + ord("0"))
+        return self.costs([x.decode("ascii") for x in chars.view(f"S{chars.shape[1]}").ravel()])
 
     def get_filter_order(self) -> int:
         """

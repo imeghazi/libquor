@@ -7,7 +7,8 @@ NumpyFastRunner — bare-metal numpy statevector simulator for small circuits.
 import numpy as np
 
 from quantum_or_lib.core.circuit import QCircuit
-from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit
+from quantum_or_lib.runners import _sampling
+from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit, Counts
 from quantum_or_lib.runners._hamiltonian import expectation_from_counts
 
 
@@ -17,9 +18,17 @@ class NumpyFastRunner(BaseRunner):
     Hyper-optimized for small parametric circuits (<15 qubits).
     """
 
-    def __init__(self):
-        """No configuration: the simulator is pure numpy."""
-        print("Backend: NumpyFastRunner")
+    def __init__(self, legacy_sampling: bool = False):
+        """
+        Args:
+            legacy_sampling: draw the samples from the global np.random
+                (MT19937), as before: reproduces earlier runs exactly.
+                Default: numpy's Generator over SFC64, one stream per point
+                seeded from np.random (runners/_sampling.py), ~2x faster;
+                np.random.seed still makes runs reproducible.
+        """
+        self.legacy_sampling = legacy_sampling
+        print("Backend: NumpyFastRunner" + (" (legacy sampling)" if legacy_sampling else ""))
         print("==================================")
 
     def compile(self, circuit: QCircuit) -> CompiledCircuit:
@@ -44,28 +53,26 @@ class NumpyFastRunner(BaseRunner):
         param_map = {p: p for p in circuit.parameters()}
         return CompiledCircuit(native=flat, param_map=param_map)
 
-    def execute_compiled(
-        self, compiled: CompiledCircuit, params: dict[str, float], shots: int
-    ) -> dict[str, int]:
+    def _execute_points(
+        self, compiled: CompiledCircuit, params_list: list[dict[str, float]], shots: int
+    ) -> list[Counts]:
         """
-        Sample a compiled circuit.
+        Sample a compiled circuit at every point of params_list.
 
-        Product-state circuits (no multi-qubit gate) are sampled qubit by qubit;
-        others go through the full statevector.
-
-        Args:
-            compiled: result of compile().
-            params:   values for the circuit's symbolic parameters.
-            shots:    number of samples.
-
-        Returns:
-            Counts {bitstring: occurrences}.
+        Product-state circuits (no multi-qubit gate): all the points at once
+        (_simulate_density). Others: the full statevector, point by point.
         """
-        if self._is_product_state(compiled.native):
-            return self._simulate_density(compiled.native, shots, params)
-        else:
-            state = self._simulate_statevector(compiled.native, params)
-            return self._sample(state, compiled.native, shots)
+        flat = compiled.native
+        if self._is_product_state(flat):
+            return self._simulate_density(flat, shots, params_list)
+        return [
+            Counts(self._sample(self._simulate_statevector(flat, params), flat, shots))
+            for params in params_list
+        ]
+
+    def _execute(self, compiled: CompiledCircuit, params: dict[str, float], shots: int) -> Counts:
+        """One point: _execute_points with a single point."""
+        return self._execute_points(compiled, [params], shots)[0]
 
     # ------------------------------------------------------------------
     # Core Engine Logic
@@ -177,7 +184,7 @@ class NumpyFastRunner(BaseRunner):
                 )
 
             elif inst.gate == "cp":
-                theta = inst.params[0]
+                theta = p_vals[0]
                 state = self._apply_cp(
                     inst.qubits[0], inst.qubits[1], theta, state, num_qubits
                 )
@@ -194,131 +201,93 @@ class NumpyFastRunner(BaseRunner):
 
         return state.ravel()
 
+    # Single-qubit gates as functions of their angle (an array, one value
+    # per point) returning the 2x2 matrix entries.
+    _PRODUCT_GATES = {
+        "rx": lambda t: ((np.cos(t / 2), -1j * np.sin(t / 2)), (-1j * np.sin(t / 2), np.cos(t / 2))),
+        "ry": lambda t: ((np.cos(t / 2), -np.sin(t / 2)), (np.sin(t / 2), np.cos(t / 2))),
+        "rz": lambda t: ((np.exp(-1j * (t / 2)), 0), (0, np.exp(1j * (t / 2)))),
+        "p": lambda t: (
+            (np.exp(1j * (t / 2)) * np.exp(-1j * (t / 2)), np.exp(1j * (t / 2)) * 0),
+            (np.exp(1j * (t / 2)) * 0, np.exp(1j * (t / 2)) * np.exp(1j * (t / 2))),
+        ),
+        "h": lambda t: ((1 / np.sqrt(2) * 1, 1 / np.sqrt(2) * 1), (1 / np.sqrt(2) * 1, 1 / np.sqrt(2) * -1)),
+        "x": lambda t: ((0, 1), (1, 0)),
+        "y": lambda t: ((0, -1j), (1j, 0)),
+        "z": lambda t: ((1, 0), (0, -1)),
+    }
+
     def _simulate_density(
-        self, circuit: QCircuit, shots: int, params: dict[str, float]
-    ):
+        self, circuit: QCircuit, shots: int, params_list: list[dict[str, float]]
+    ) -> list[Counts]:
         """
-        Simulate measurement histogram for a product-state circuit defined by angles theta.
+        Sample a product-state circuit at every point of params_list.
 
-        This implementation is vectorized with numpy and uses bit-packing to count outcomes
-        more efficiently than sampling each shot and building strings in Python loops.
+        Each qubit stays in its own state (a, b) = amplitudes of |0> and |1>,
+        one value per point: every single-qubit gate is applied to all the
+        points at once. Then the bits, u < p: by default one generator per
+        point (_sampling.bernoulli_bits); with legacy_sampling, one draw
+        np.random.random((B, shots, q)). Either way B points sample exactly
+        what B one-point calls would. Each point's outcomes are listed in
+        numeric order of the bitstring.
+
+        Raises:
+            ValueError: on a gate other than h, x, y, z, rx, ry, rz, p.
         """
-        num_qubits = circuit.num_qubits
-
-        state = np.zeros((num_qubits, 2), dtype=np.complex128)
-        state[:, 0] = 1.0
-
+        B, q = len(params_list), circuit.num_qubits
+        columns = self._param_columns(params_list)
+        a = np.ones((q, B), dtype=np.complex128)
+        b = np.zeros((q, B), dtype=np.complex128)
         for inst in circuit.instructions:
-            if inst.gate == "measure" or inst.gate == "barrier":
+            if inst.gate in ("measure", "barrier"):
                 continue
+            gate = self._PRODUCT_GATES.get(inst.gate)
+            if gate is None:
+                raise ValueError(f"NumpyFastRunner: unsupported single-qubit gate {inst.gate!r}.")
+            t = self._param_values(inst.params[0], params_list, columns) if inst.params else None
+            (m00, m01), (m10, m11) = gate(t)
+            j = inst.qubits[0]
+            a[j], b[j] = m00 * a[j] + m01 * b[j], m10 * a[j] + m11 * b[j]
 
-            p_vals = [self._resolve_numeric_param(p, params) for p in inst.params]
-
-            if inst.gate == "rx":
-                theta = p_vals[0]
-                matrix = np.array(
-                    [
-                        [np.cos(theta / 2), -1j * np.sin(theta / 2)],
-                        [-1j * np.sin(theta / 2), np.cos(theta / 2)],
-                    ]
-                )
-                state = self._apply_1q_product(
-                    matrix, inst.qubits[0], state, num_qubits
-                )
-
-            elif inst.gate == "ry":
-                theta = p_vals[0]
-                matrix = np.array(
-                    [
-                        [np.cos(theta / 2), -np.sin(theta / 2)],
-                        [np.sin(theta / 2), np.cos(theta / 2)],
-                    ]
-                )
-                state = self._apply_1q_product(
-                    matrix, inst.qubits[0], state, num_qubits
-                )
-
-            elif inst.gate == "rz":
-                theta = p_vals[0]
-                matrix = np.array(
-                    [
-                        [np.exp(-1j * (theta / 2)), 0],
-                        [0, np.exp(1j * (theta / 2))],
-                    ]
-                )
-                state = self._apply_1q_product(
-                    matrix, inst.qubits[0], state, num_qubits
-                )
-
-            elif inst.gate == "p":
-                theta = p_vals[0]
-                matrix = np.exp(1j * (theta / 2)) * np.array(
-                    [
-                        [np.exp(-1j * (theta / 2)), 0],
-                        [0, np.exp(1j * (theta / 2))],
-                    ]
-                )
-                state = self._apply_1q_product(
-                    matrix, inst.qubits[0], state, num_qubits
-                )
-
-            elif inst.gate == "h":
-                matrix = (
-                    1
-                    / np.sqrt(2)
-                    * np.array(
-                        [
-                            [1, 1],
-                            [1, -1],
-                        ]
-                    )
-                )
-                state = self._apply_1q_product(
-                    matrix, inst.qubits[0], state, num_qubits
-                )
-
-            elif inst.gate == "x":
-                matrix = np.array([[0, 1], [1, 0]], dtype=np.complex128)
-                state = self._apply_1q_product(
-                    matrix, inst.qubits[0], state, num_qubits
-                )
-
-            elif inst.gate == "y":
-                matrix = np.array([[0, -1j], [1j, 0]], dtype=np.complex128)
-                state = self._apply_1q_product(
-                    matrix, inst.qubits[0], state, num_qubits
-                )
-
-            elif inst.gate == "z":
-                matrix = np.array([[1, 0], [0, -1]], dtype=np.complex128)
-                state = self._apply_1q_product(
-                    matrix, inst.qubits[0], state, num_qubits
-                )
-
-        probabilities = np.abs(state[:, 1]) ** 2
-        bits = (np.random.random((shots, num_qubits)) < probabilities).astype(np.uint64)
-
-        if num_qubits <= 63:
-            weights = 1 << np.arange(num_qubits - 1, -1, -1, dtype=np.uint64)
-            vals = bits @ weights
-            outcomes, counts = np.unique(vals, return_counts=True)
-            results = {
-                format(int(o), f"0{num_qubits}b"): int(c)
-                for o, c in zip(outcomes, counts)
-            }
+        probabilities = np.abs(b.T) ** 2  # (B, q)
+        if self.legacy_sampling:
+            bits = (np.random.random((B, shots, q)) < probabilities[:, None, :]).astype(np.uint8)
         else:
-            num_bytes = (num_qubits + 7) // 8
-            packed = np.packbits(bits.astype(np.uint8), axis=1, bitorder="big")
-            padding = num_bytes * 8 - num_qubits
-            weights = (256 ** np.arange(num_bytes - 1, -1, -1)).astype(object)
-            vals = (packed.astype(object) @ weights) >> padding
-            outcomes, counts = np.unique(vals, return_counts=True)
-            results = {
-                format(int(o), f"0{num_qubits}b"): int(c)
-                for o, c in zip(outcomes, counts)
-            }
+            bits = _sampling.bernoulli_bits(probabilities, shots, _sampling.point_seeds(B))
 
-        return results
+        # Distinct outcomes of every point in one np.unique, on keys (point
+        # index, packed bits): byte order = point first, then numeric order.
+        packed = np.packbits(bits, axis=2)
+        keys = np.empty((B, shots, 4 + packed.shape[2]), dtype=np.uint8)
+        keys[:, :, :4] = np.arange(B, dtype=">u4").view(np.uint8).reshape(B, 1, 4)
+        keys[:, :, 4:] = packed
+        keys = keys.reshape(B * shots, -1).view(f"V{keys.shape[2]}").ravel()
+        _, first, occ = np.unique(keys, return_index=True, return_counts=True)
+        rows = bits.reshape(B * shots, q)[first]
+        bounds = np.searchsorted(first // shots, np.arange(B + 1)).tolist()
+        return [
+            Counts(bits=rows[lo:hi], occ=occ[lo:hi]) for lo, hi in zip(bounds[:-1], bounds[1:])
+        ]
+
+    @staticmethod
+    def _param_columns(params_list: list[dict[str, float]]) -> dict[str, np.ndarray]:
+        """
+        {name: (B,) values} when every point binds the same names (as
+        algorithms do), read once; {} otherwise (_param_values then resolves
+        each parameter point by point).
+        """
+        names = list(params_list[0])
+        if any(params.keys() != params_list[0].keys() for params in params_list):
+            return {}
+        table = np.array([[params[name] for name in names] for params in params_list], dtype=float)
+        return {name: table[:, i] for i, name in enumerate(names)}
+
+    def _param_values(self, p, params_list: list[dict[str, float]], columns: dict) -> np.ndarray:
+        """Value of one gate parameter at every point: (B,) floats."""
+        name = getattr(getattr(p, "_node", None), "name", None)
+        if name in columns:  # a bare symbol: its column
+            return columns[name]
+        return np.array([self._resolve_numeric_param(p, params) for params in params_list])
 
     def _sample(self, statevector, circuit, shots):
         """Samples the final statevector based on the measurement instructions."""
@@ -326,9 +295,10 @@ class NumpyFastRunner(BaseRunner):
 
         probabilities /= np.sum(probabilities)
 
-        sampled_indices = np.random.choice(
-            len(probabilities), size=shots, p=probabilities
-        )
+        if self.legacy_sampling:
+            sampled_indices = np.random.choice(len(probabilities), size=shots, p=probabilities)
+        else:
+            sampled_indices = _sampling.categorical(probabilities, shots, _sampling.point_seeds(1)[0])
 
         outcomes, counts_arr = np.unique(sampled_indices, return_counts=True)
         return {
@@ -347,8 +317,8 @@ class NumpyFastRunner(BaseRunner):
         """
         <psi|H|psi> for a compiled circuit.
 
-        Exact from the statevector; product-state circuits are estimated from
-        8192 sampled shots instead.
+        Exact from the statevector; product-state circuits with a diagonal
+        Hamiltonian are estimated from 8192 sampled shots instead.
 
         Args:
             compiled:    result of compile().
@@ -360,8 +330,9 @@ class NumpyFastRunner(BaseRunner):
         """
         num_qubits = compiled.native.num_qubits
 
-        if self._is_product_state(compiled.native):
-            counts = self._simulate_density(compiled.native, shots=8192, params=params)
+        diagonal = all(set(p) <= {"I", "Z"} for _, p in hamiltonian)
+        if diagonal and self._is_product_state(compiled.native):
+            counts = self._simulate_density(compiled.native, 8192, [params])[0]
             return expectation_from_counts(counts, hamiltonian)
 
         state = self._simulate_statevector(compiled.native, params)
@@ -401,11 +372,6 @@ class NumpyFastRunner(BaseRunner):
         """Applies 2x2 matrix via tensordot"""
         new_state = np.tensordot(matrix, state, axes=([1], [target]))
         return np.moveaxis(new_state, 0, target)
-
-    def _apply_1q_product(self, matrix, target, state, num_qubits):
-        """Applies 2x2 matrix via matrix product"""
-        state[target] = matrix @ state[target]
-        return state
 
     def _apply_multicontrolled_x(self, controls, target, state, num_qubits):
         """

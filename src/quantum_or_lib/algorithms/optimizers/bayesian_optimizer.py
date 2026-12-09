@@ -55,6 +55,7 @@ class BayesianOptimizer(BaseOptimizer):
         tol: float | None = None,
         patience: int = 10,
         min_iterations: int = 0,
+        plateau: str = "energy",
     ):
         """
         Minimizes EvalResult.cost using Gaussian process optimization.
@@ -90,6 +91,10 @@ class BayesianOptimizer(BaseOptimizer):
         Returns:
             Optimized parameter array.
         """
+        if plateau != "energy":
+            raise NotImplementedError(
+                f"BayesianOptimizer supports only plateau='energy', got {plateau!r}."
+            )
         n = len(theta0)
         names = [f"p{i}" for i in range(n)]
         pbounds = {name: self.bounds for name in names}

@@ -50,12 +50,15 @@ Usage:
 """
 
 import dataclasses
+import hashlib
 import os
+import random
 import platform
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
+import numpy as np
 import polars as pl
 import yaml
 from tqdm import tqdm
@@ -68,6 +71,7 @@ from quantum_or_lib.experiments.computations import (
 )
 from quantum_or_lib.experiments.records import RUNS, build_record, write_runs
 from quantum_or_lib.io import append_jsonl, build_path, experiment_dir, experiment_label
+from quantum_or_lib.io.frames import unique_tmp_path
 from quantum_or_lib.experiments.config import (
     AlgorithmConfig,
     MetricsConfig,
@@ -209,6 +213,24 @@ class WorkItem:
     run_index: int
 
 
+
+def derive_run_seed(base: int, instance_id: str, run_index: int) -> int:
+    """
+    Seed of one run: a 32-bit hash of (base, instance_id, run_index), stable
+    across processes and machines (unlike hash()). It does not depend on the
+    algorithm, so paired methods see the same random numbers.
+    """
+    digest = hashlib.sha256(f"{base}|{instance_id}|{run_index}".encode()).digest()
+    return int.from_bytes(digest[:4], "little")
+
+
+def _with_seed(extra: dict | None, seed: int | None) -> dict | None:
+    """The algorithm's extra dict, plus run_seed when the run was seeded."""
+    if seed is None:
+        return extra or None
+    return {**(extra or {}), "run_seed": seed}
+
+
 class Experiment:
     """
     Orchestrates experiment runs across algorithms and problem instances.
@@ -232,6 +254,7 @@ class Experiment:
         n_runs_per_instance: int = 10,
         optimum: str | None = None,
         include_ilp: bool = False,
+        run_seed: int | None = None,
         ilp_solver=None,
         metrics: MetricsConfig | None = None,
         computations: dict[str, Callable] | None = None,
@@ -263,6 +286,15 @@ class Experiment:
                                   ({"cost": ...}, e.g. read from a file) is
                                   used if it has one, else no optimal cost.
             include_ilp:          deprecated alias of optimum="ilp".
+            run_seed:             base seed. If set, the global numpy and
+                                  `random` generators are seeded before each
+                                  run with derive_run_seed(run_seed,
+                                  instance_id, run_index), recorded in the
+                                  run's extra.run_seed: runs are
+                                  reproducible, and every algorithm sees the
+                                  same seed on the same (instance, run).
+                                  Runners with their own generator (Aer...)
+                                  are not affected. None: no seeding.
             ilp_solver:           BaseILPSolver instance. Defaults to PyomoSolver.
             metrics:              MetricsConfig controlling what is stored.
             computations:         optional {name: callable(ComputationContext)}.
@@ -317,6 +349,7 @@ class Experiment:
             raise ValueError(f"optimum must be 'exact', 'ilp' or None, got {optimum!r}.")
         self.optimum = optimum or ("ilp" if include_ilp else None)
         self.ilp_solver = ilp_solver
+        self.run_seed = run_seed
         self.metrics = metrics or MetricsConfig()
         self.computations = dict(computations or {})
         self.output_dir = output_dir
@@ -547,6 +580,7 @@ class Experiment:
                 ),
                 "n_runs_per_instance": self.n_runs_per_instance,
                 "optimum": self.optimum,
+                "run_seed": self.run_seed,
                 "metrics": _dataclass_asdict(self.metrics),
             },
             "runner": _runner_meta(self.runner),
@@ -604,12 +638,20 @@ class Experiment:
         path = manifest_path(exp_dir)
         if os.path.exists(path) and not overwrite:
             return path
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            yaml.safe_dump(
-                self.to_metadata(extra=extra), f, sort_keys=False, allow_unicode=True
-            )
-        os.replace(tmp, path)
+        # Every SLURM task of the experiment gets here at about the same
+        # time: each writes its own temporary file (a shared one made the
+        # others' os.replace fail). The manifests are identical; the last
+        # replace wins.
+        tmp = unique_tmp_path(path)
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                yaml.safe_dump(
+                    self.to_metadata(extra=extra), f, sort_keys=False, allow_unicode=True
+                )
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
         return path
 
     # ------------------------------------------------------------------
@@ -732,8 +774,17 @@ class Experiment:
             runner=runner,
             **algo_config.init_kwargs,
         )
+        # Counts of every iteration are only kept in memory if they are saved.
+        if hasattr(algorithm, "record_counts_history"):
+            algorithm.record_counts_history = self.metrics.counts_history
 
         import time
+
+        seed = None
+        if self.run_seed is not None:
+            seed = derive_run_seed(self.run_seed, item.instance_id, item.run_index)
+            np.random.seed(seed)
+            random.seed(seed)
 
         start = time.time()
         result = algorithm.run(
@@ -770,7 +821,7 @@ class Experiment:
             if self.metrics.final_params and result.final_params is not None
             else None,
             final_counts=result.final_counts if self.metrics.final_counts else None,
-            extra=result.extra if getattr(result, "extra", None) else None,
+            extra=_with_seed(getattr(result, "extra", None), seed),
         )
 
     def _build_failure_record(self, item: WorkItem, error: Exception) -> dict:

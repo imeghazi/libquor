@@ -119,6 +119,36 @@ pip install -e ".[matcha,qiskit]"
 
 ---
 
+## Tests
+
+```bash
+uv run pytest                          # every runner whose extra is installed
+uv run pytest --runners=numpy          # fast: whole library on the numpy runner
+uv run --extra qiskit pytest -m runner --runners=aer,aer_mps,aer_shots
+```
+
+- `tests/unit`, `tests/integration`: the library itself (IR, primitives,
+  arithmetic, optimizers, experiments, I/O), checked against an independent
+  reference simulator in `tests/support/reference.py`.
+- `tests/runners`, `tests/algorithms`: the same circuits and algorithms on every
+  selected runner (`--runners=numpy,aer,aer_mps,aer_shots,myqlm,pennylane,ibm,matcha`).
+  These tests carry the `runner` marker; an explicitly requested runner that is
+  not installed is an error, not a skip. `ibm` uses a local fake device: no
+  account or network.
+- Known bugs are `xfail(strict=True)` with a `BUG ...` reason: fixing one makes
+  its test fail until the marker is removed.
+
+CI (`.gitlab-ci.yml`) runs one job per backend, each in its own environment
+built from `uv.lock`, so conflicting extras (matcha vs ibm) never meet. To
+reproduce a job locally without touching `.venv`:
+
+```bash
+UV_PROJECT_ENVIRONMENT=.venv-matcha uv sync --locked --extra matcha --extra scipy
+UV_PROJECT_ENVIRONMENT=.venv-matcha uv run --no-sync pytest -m runner --runners=matcha
+```
+
+---
+
 ## Building a problem
 
 A problem repo inherits `QuantumOptimizationProblem` and the mixin(s) for the algorithm(s) it supports.

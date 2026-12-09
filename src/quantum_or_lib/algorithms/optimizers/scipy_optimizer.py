@@ -4,7 +4,7 @@ quantum_or_lib/algorithms/optimizers/scipy_optimizer.py
 Optimizer backed by scipy.optimize.minimize (COBYLA, Nelder-Mead, ...).
 """
 
-from ._base import BaseOptimizer
+from ._base import BaseOptimizer, PlateauDetector
 from quantum_or_lib.utils.optional import require
 
 
@@ -21,10 +21,15 @@ class ScipyOptimizer(BaseOptimizer):
     Requires the 'scipy' extra: pip install quantum_or_lib[scipy]
     """
 
-    def __init__(self, method: str = "COBYLA", **scipy_options):
+    def __init__(self, method: str = "COBYLA", relative_tol: bool = False, **scipy_options):
         """
         Args:
             method:        name of the scipy.optimize.minimize method.
+            relative_tol:  opt-in. Early stopping with the PlateauDetector of
+                           the loop-based optimizers (FVQE's): relative
+                           spread for plateau="energy", plateau="best"
+                           supported. Default False: absolute max - min < tol
+                           on the cost, plateau="energy" only.
             scipy_options: extra keyword arguments forwarded to the
                            method's `options` dict.
 
@@ -35,6 +40,7 @@ class ScipyOptimizer(BaseOptimizer):
             "scipy.optimize", "scipy", feature="ScipyOptimizer"
         ).minimize
         self.method = method
+        self.relative_tol = relative_tol
         self.scipy_options = scipy_options
 
     def optimize(
@@ -46,6 +52,7 @@ class ScipyOptimizer(BaseOptimizer):
         tol: float | None = None,
         patience: int = 10,
         min_iterations: int = 0,
+        plateau: str = "energy",
     ):
         """
         Minimizes EvalResult.cost using scipy.optimize.minimize.
@@ -72,6 +79,15 @@ class ScipyOptimizer(BaseOptimizer):
         Returns:
             Optimized parameter array.
         """
+        detector = (
+            PlateauDetector(tol, patience, min_iterations, plateau)
+            if self.relative_tol
+            else None
+        )
+        if plateau != "energy" and detector is None:
+            raise NotImplementedError(
+                f"ScipyOptimizer supports only plateau='energy', got {plateau!r}."
+            )
         cost_window = []
         last_theta = {"x": theta0.copy()}
 
@@ -110,4 +126,5 @@ class ScipyOptimizer(BaseOptimizer):
 
     def config_repr(self) -> str:
         """Returns a string encoding the scipy method name."""
-        return f"ScipyOptimizer(method={self.method})"
+        rel = ", relative_tol=True" if self.relative_tol else ""
+        return f"ScipyOptimizer(method={self.method}{rel})"

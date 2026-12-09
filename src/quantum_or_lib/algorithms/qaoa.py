@@ -36,6 +36,12 @@ from quantum_or_lib.core.circuit import QCircuit
 from quantum_or_lib.core.mixins.qaoa import QAOAMixin
 from quantum_or_lib.core.output import OutputLevel
 from quantum_or_lib.core.parameter import Parameter
+from quantum_or_lib.primitives.pauli_evolution import (
+    first_noncommuting_pair,
+    is_diagonal,
+    pauli_evolution,
+    validate_pauli_terms,
+)
 
 
 class QAOA(VariationalAlgorithm):
@@ -67,16 +73,23 @@ class QAOA(VariationalAlgorithm):
         self._p = None
         self._hamiltonian = None
 
-    def evaluate(self, theta: np.ndarray) -> EvalResult:
+    def _evaluate(self, thetas: np.ndarray) -> list[EvalResult]:
         """
-        Evaluates the QAOA cost expectation value at `theta`. No sampling
-        happens mid-optimization, so `best_cost`/`counts` are left unset —
-        only the final call after optimization samples bitstrings.
+        Evaluates the QAOA cost expectation value at every row of `thetas`,
+        one point after the other. No sampling happens mid-optimization, so
+        `best_cost`/`counts` are left unset — only the final call after
+        optimization samples bitstrings.
         """
-        energy = self.runner.expectation_value_compiled(
-            self._compiled_circuit, self._param_bindings(theta), self._hamiltonian
-        )
-        return EvalResult(cost=float(energy))
+        return [
+            EvalResult(
+                cost=float(
+                    self.runner.expectation_value_compiled(
+                        self._compiled_circuit, self._param_bindings(theta), self._hamiltonian
+                    )
+                )
+            )
+            for theta in thetas
+        ]
 
     def _param_bindings(self, theta: np.ndarray) -> dict:
         """Map a flat theta = [gammas..., betas...] to {'gamma_i': ..., 'beta_i': ...}."""
@@ -182,6 +195,8 @@ class QAOA(VariationalAlgorithm):
             for coeff, pauli in mixer:
                 print(f"    {coeff:+.4f}  {pauli}")
 
+        self._check_hamiltonians(self._hamiltonian, mixer, show_silent, show_debug)
+
         # Build and compile symbolic circuit once (without measurements for expectation value)
         symbolic_circuit = self._build_circuit(state_prep, p, with_measurements=False)
         self._compiled_circuit = self.runner.compile(symbolic_circuit)
@@ -259,33 +274,62 @@ class QAOA(VariationalAlgorithm):
 
     def _apply_cost_unitary(self, qc: QCircuit, hamiltonian: list, gamma: Parameter):
         """
-        Append exp(-i gamma H_C) for the Z-only terms of the cost Hamiltonian.
+        Append exp(-i gamma H_C) for a cost Hamiltonian made of any Pauli terms.
+
+        Exact when the terms pairwise commute (always the case for a diagonal
+        cost); otherwise one first-order Trotter step (run() warns).
 
         Args:
             qc:          circuit modified in place.
-            hamiltonian: list of (coefficient, pauli_string); terms with 1 to 3 Z's
-                         are applied, other terms are ignored.
+            hamiltonian: list of (coefficient, pauli_string).
             gamma:       cost angle (symbolic or numeric).
         """
-        from quantum_or_lib.primitives.phase import z_i
-
-        for coeff, pauli_str in hamiltonian:
-            z_qubits = [i for i, p in enumerate(pauli_str) if p == "Z"]
-            if 1 <= len(z_qubits) <= 3:
-                z_i(qc, coeff, gamma, 1.0, *z_qubits)
+        pauli_evolution(qc, hamiltonian, gamma)
 
     def _apply_mixer_unitary(self, qc: QCircuit, mixer: list, beta: Parameter):
         """
-        Append exp(-i beta H_M) for an X-only mixer: RX(2 * beta * coeff) per X.
+        Append exp(-i beta H_M) for a mixer made of any Pauli terms (X, XY, ...).
+
+        Exact when the terms pairwise commute; otherwise the terms are applied
+        in the given order (one Trotter step, the usual choice for XY mixers).
 
         Args:
             qc:    circuit modified in place.
             mixer: list of (coefficient, pauli_string).
             beta:  mixer angle (symbolic or numeric).
         """
-        for coeff, pauli_str in mixer:
-            for q in [i for i, p in enumerate(pauli_str) if p == "X"]:
-                qc.rx(beta * (2.0 * coeff), q)
+        pauli_evolution(qc, mixer, beta)
+
+    def _check_hamiltonians(
+        self, hamiltonian: list, mixer: list, show_silent: bool, show_debug: bool
+    ):
+        """
+        Validate the cost and mixer terms and report how they are rendered.
+
+        Raises:
+            ValueError: on a malformed term (see validate_pauli_terms).
+        """
+        n = self.problem.num_qubits
+        validate_pauli_terms(hamiltonian, n, "Cost Hamiltonian")
+        validate_pauli_terms(mixer, n, "Mixer Hamiltonian")
+
+        cost_pair = first_noncommuting_pair(hamiltonian)
+        if cost_pair is not None and not show_silent:
+            print(
+                f"  Warning: cost terms '{cost_pair[0]}' and '{cost_pair[1]}' do not "
+                f"commute; exp(-i gamma H_C) is applied as one Trotter step."
+            )
+        if show_debug:
+            mixer_pair = first_noncommuting_pair(mixer)
+            print(f"  Cost diagonal     : {is_diagonal(hamiltonian)}")
+            print(
+                "  Mixer exact       : "
+                + (
+                    "yes"
+                    if mixer_pair is None
+                    else f"no (Trotter step, e.g. '{mixer_pair[0]}' vs '{mixer_pair[1]}')"
+                )
+            )
 
     def build_circuit(
         self,

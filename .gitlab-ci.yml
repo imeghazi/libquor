@@ -1,16 +1,118 @@
-image: python:3.13
+stages:
+  - test
+  - deploy
+
+# Run for merge requests, and for branch pushes without an open MR (no duplicates).
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
+variables:
+  UV_CACHE_DIR: "$CI_PROJECT_DIR/.uv-cache"
+  UV_LINK_MODE: copy
+  UV_PYTHON_DOWNLOADS: never
+  # Simulators (Aer, qtealeaves via BLAS) start one OpenMP thread per core
+  # they can see. A CI container sees every host core but gets a small CPU
+  # quota, so the threads fight over it: the aer_mps / ibm / matcha jobs ran
+  # past the 1 h limit while the same tests take ~30 s locally. The test
+  # circuits are tiny (<= 16 qubits): one thread is fastest.
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+
+# ---------------------------------------------------------------------------
+# Tests
+#
+# Each job installs ONE environment from uv.lock (`uv sync --locked`) with only
+# the extras it needs, then runs the tests for its runners. Backends that
+# cannot share an environment (matcha needs qiskit<2, ibm needs qiskit>=2)
+# therefore never meet. `--runners=<names>` makes a missing backend an error
+# instead of a silent skip.
+#
+#   test:core       every library test, numpy runner (+ ILP, optimizers)
+#   test:<backend>  `-m runner`: the runner-dependent tests (conformance +
+#                   algorithms end to end) on that backend only
+#
+# Reproduce a job locally, e.g. matcha, in a throwaway environment:
+#   UV_PROJECT_ENVIRONMENT=.venv-matcha uv sync --locked --extra matcha --extra scipy
+#   UV_PROJECT_ENVIRONMENT=.venv-matcha uv run --no-sync pytest -m runner --runners=matcha
+# ---------------------------------------------------------------------------
+
+.test:
+  stage: test
+  image: ghcr.io/astral-sh/uv:python3.13-bookworm-slim
+  needs: []
+  cache:
+    key:
+      files: [uv.lock]
+      prefix: "$CI_JOB_NAME"
+    paths: [.uv-cache]
+  before_script:
+    - uv sync --locked $UV_EXTRAS
+  script:
+    - uv run --no-sync pytest $PYTEST_ARGS --junitxml=report.xml
+  after_script:
+    - uv cache prune --ci
+  artifacts:
+    when: always
+    reports:
+      junit: report.xml
+
+test:core:
+  extends: .test
+  variables:
+    UV_EXTRAS: "--extra scipy --extra bayesian --extra ilp"
+    PYTEST_ARGS: "--runners=numpy"
+
+test:qiskit-aer:
+  extends: .test
+  variables:
+    UV_EXTRAS: "--extra qiskit --extra scipy"
+    PYTEST_ARGS: "-m runner --runners=aer,aer_mps,aer_shots"
+
+test:ibm:
+  extends: .test
+  variables:
+    # IBMRunner on a local fake device (Aer): no account, no network.
+    UV_EXTRAS: "--extra ibm --extra qiskit --extra scipy"
+    PYTEST_ARGS: "-m runner --runners=ibm"
+
+test:myqlm:
+  extends: .test
+  variables:
+    UV_EXTRAS: "--extra myqlm --extra scipy"
+    PYTEST_ARGS: "-m runner --runners=myqlm"
+
+test:pennylane:
+  extends: .test
+  variables:
+    UV_EXTRAS: "--extra pennylane --extra scipy"
+    PYTEST_ARGS: "-m runner --runners=pennylane"
+
+test:matcha:
+  extends: .test
+  variables:
+    # Separate resolution: qmatchatea pins qiskit<2 (see [tool.uv] conflicts).
+    UV_EXTRAS: "--extra matcha --extra scipy"
+    PYTEST_ARGS: "-m runner --runners=matcha"
+
+# ---------------------------------------------------------------------------
+# Documentation
+# ---------------------------------------------------------------------------
 
 pages:
   stage: deploy
+  image: python:3.13
   script:
     - pip install mkdocs-material mkdocstrings[python]
     - pip install mkdocs-gen-files mkdocs-literate-nav mkdocs-section-index
     - pip install .
     - mkdocs build -d public
-  
   artifacts:
     paths:
       - public
-      
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
