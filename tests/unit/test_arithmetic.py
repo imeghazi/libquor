@@ -113,8 +113,7 @@ def test_comparator_validation():
     qc = QCircuit(8)
     with pytest.raises(ValueError):
         comparators.apply_eq(qc, [0, 1], [2], 3)
-    with pytest.raises(ValueError):
-        comparators.apply_eq(qc, [0, 1, 2], [3, 4, 5], 6)  # 3 bits need an ancilla
+    comparators.apply_eq(qc, [0, 1, 2], [3, 4, 5], 6)  # no ancilla needed: runners decide
     with pytest.raises(ValueError):
         comparators.leq(0)
 

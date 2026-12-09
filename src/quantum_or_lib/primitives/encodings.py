@@ -20,7 +20,6 @@ Public API:
 """
 
 from quantum_or_lib.arithmetic._validation import (
-    check_ancillas_for_mcx,
     check_non_empty,
 )
 from quantum_or_lib.core.circuit import QCircuit
@@ -189,8 +188,7 @@ def load_value(
         index:    control register (index qubits), must be in |1...1⟩
                   state for the load to fire.
         out:      output register where value bits are written.
-        ancillas: ancilla qubits for MCX decomposition.
-                  Required if len(index) > 2.
+        ancillas: optional hint: clean qubits a runner may borrow to decompose MCX.
 
     Returns:
         None. Modifies qc in place.
@@ -198,11 +196,9 @@ def load_value(
     Raises:
         ValueError: if index or out is empty.
         ValueError: if value requires more bits than len(out).
-        ValueError: if not enough ancillas for MCX decomposition.
     """
     check_non_empty(index, "index")
     check_non_empty(out, "out")
-    check_ancillas_for_mcx(index, ancillas)
 
     bits = _to_bits(value, len(out))
     for i in range(len(out)):
@@ -234,8 +230,7 @@ def encode_vector(
                    Must satisfy 2^n_index >= len(vector).
         n_value:   number of qubits for the value register.
                    Must satisfy 2^n_value > max(vector).
-        ancillas:  ancilla qubits for MCX decomposition (external, not in circuit).
-                   Required if n_index > 2.
+        ancillas:  optional hint: clean qubits (external, not in circuit) a runner may borrow to decompose MCX.
         name:      circuit name.
 
     Returns:
@@ -289,8 +284,7 @@ def encode_2d_matrix(
                    Must satisfy 2^n_index >= len(matrix).
         n_value:   number of qubits for the value register.
                    Must satisfy 2^n_value > max value in matrix.
-        ancillas:  ancilla qubits for MCX decomposition (external, not in circuit).
-                   Required if 2 * n_index > 2.
+        ancillas:  optional hint: clean qubits (external, not in circuit) a runner may borrow to decompose MCX.
         name:      circuit name.
 
     Returns:

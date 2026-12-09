@@ -19,7 +19,6 @@ from quantum_or_lib.arithmetic._validation import (
     check_carry,
     check_same_size,
     check_non_empty,
-    check_ancillas_for_mcx,
 )
 
 
@@ -87,8 +86,7 @@ def apply_eq(qc: QCircuit, a: list, b: list, res, ancillas: list = None):
         b:        second value register, must be the same size as a.
                   Used as scratch space but fully restored.
         res:      single output qubit, flipped if a == b.
-        ancillas: ancilla qubits for MCX decomposition.
-                  Required if len(b) > 2.
+        ancillas: optional hint: clean qubits a runner may borrow to decompose MCX.
 
     Returns:
         None. Modifies qc in place.
@@ -96,11 +94,9 @@ def apply_eq(qc: QCircuit, a: list, b: list, res, ancillas: list = None):
     Raises:
         ValueError: if a and b have different sizes.
         ValueError: if a is empty.
-        ValueError: if not enough ancillas are provided for MCX.
     """
     check_non_empty(a, "a")
     check_same_size(a, b)
-    check_ancillas_for_mcx(b, ancillas)
 
     for i in range(len(a)):
         qc.cx(a[i], b[i])
@@ -122,7 +118,7 @@ def apply_un_eq(qc: QCircuit, a: list, b: list, res, ancillas: list = None):
         a:        first value register, n qubits.
         b:        second value register, must be the same size as a.
         res:      single output qubit.
-        ancillas: ancilla qubits for MCX decomposition.
+        ancillas: optional hint: clean qubits a runner may borrow to decompose MCX.
 
     Returns:
         None. Modifies qc in place.
@@ -130,7 +126,6 @@ def apply_un_eq(qc: QCircuit, a: list, b: list, res, ancillas: list = None):
     Raises:
         ValueError: if a and b have different sizes.
         ValueError: if a is empty.
-        ValueError: if not enough ancillas are provided for MCX.
     """
     apply_eq(qc, a, b, res, ancillas)
 
@@ -150,7 +145,7 @@ def apply_neq(qc: QCircuit, a: list, b: list, res, ancillas: list = None):
         a:        first value register, n qubits.
         b:        second value register, must be the same size as a.
         res:      single output qubit, flipped if a != b.
-        ancillas: ancilla qubits for MCX decomposition.
+        ancillas: optional hint: clean qubits a runner may borrow to decompose MCX.
 
     Returns:
         None. Modifies qc in place.
@@ -158,7 +153,6 @@ def apply_neq(qc: QCircuit, a: list, b: list, res, ancillas: list = None):
     Raises:
         ValueError: if a and b have different sizes.
         ValueError: if a is empty.
-        ValueError: if not enough ancillas are provided for MCX.
     """
     apply_eq(qc, a, b, res, ancillas)
     qc.x(res)
@@ -173,7 +167,7 @@ def apply_un_neq(qc: QCircuit, a: list, b: list, res, ancillas: list = None):
         a:        first value register, n qubits.
         b:        second value register, must be the same size as a.
         res:      single output qubit.
-        ancillas: ancilla qubits for MCX decomposition.
+        ancillas: optional hint: clean qubits a runner may borrow to decompose MCX.
 
     Returns:
         None. Modifies qc in place.
@@ -181,7 +175,6 @@ def apply_un_neq(qc: QCircuit, a: list, b: list, res, ancillas: list = None):
     Raises:
         ValueError: if a and b have different sizes.
         ValueError: if a is empty.
-        ValueError: if not enough ancillas are provided for MCX.
     """
     qc.x(res)
     apply_un_eq(qc, a, b, res, ancillas)

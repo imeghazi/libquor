@@ -308,16 +308,23 @@ class BaseRunner(ABC):
     # Parameter resolution helpers
 
     @staticmethod
-    def _mcx_wires(inst) -> tuple[list[int], int]:
+    def _mcx_parts(inst) -> tuple[list[int], int, list[int]]:
         """
-        Split an mcx instruction into (controls, target).
+        Split an mcx instruction into (controls, target, ancillas).
 
         QCircuit.mcx stores qubits as controls + (target,) + ancillas, with the
-        number of controls in params[0]; ancillas are dropped here because
-        every backend applies the multi-controlled X natively.
+        number of controls in params[0]. The ancillas are a hint (clean qubits
+        the runner may borrow): simulators apply the gate natively and ignore
+        them, runners that must decompose it may use them.
         """
-        n = int(inst.params[0]) if inst.params else len(inst.qubits) - 1
-        return list(inst.qubits[:n]), inst.qubits[n]
+        n = int(float(inst.params[0])) if inst.params else len(inst.qubits) - 1
+        return list(inst.qubits[:n]), inst.qubits[n], list(inst.qubits[n + 1 :])
+
+    @classmethod
+    def _mcx_wires(cls, inst) -> tuple[list[int], int]:
+        """(controls, target) of an mcx instruction, ancillas dropped."""
+        controls, target, _ = cls._mcx_parts(inst)
+        return controls, target
 
     def _resolve_numeric_param(self, p: Any, bound_params: dict[str, float]) -> float:
         """

@@ -68,6 +68,20 @@ One point and several points share one implementation, so the guarantee holds by
 
 A future override could, for instance, send all the parameter bindings of a list to Aer in a single job. The algorithms would not change.
 
+### The sparse statevector of `NumpyFastRunner`
+
+Entangling circuits run on a full statevector (at most 31 qubits) or on a **sparse statevector** that keeps only the basis states with a non-zero amplitude (`runners/_sparse.py`): a matrix of bit rows and their amplitudes. Permutation gates (`x`, `cx`, `ccx`, `mcx`, `swap`, `cswap`) move bits, diagonal gates (`z`, `rz`, `p`, `cp`) and `y` multiply amplitudes, and only `h`, `rx`, `ry` split rows, which are then merged (interference) and pruned below 1e-12. The cost per gate is O(rows), whatever the number of qubits.
+
+It is made for Grover / QMF with reversible oracles: the state never holds more than 2^(decision qubits + 1) rows, however many ancillas the oracle uses. A CVRP-TW QMF run on 83 qubits takes under a second (Aer MPS: more than 15 minutes per Grover iteration). On a dense state (rotations on every qubit) it is slower than the full statevector.
+
+| `NumpyFastRunner(sparse=...)` | entangling circuits run on |
+|---|---|
+| `None` (default) | the sparse state if the circuit has more than 31 qubits, or at least 16 qubits of which 8 or more never see `h`/`rx`/`ry`; else the full statevector |
+| `True` | always the sparse state |
+| `False` | always the full statevector (at most 31 qubits) |
+
+Product-state circuits keep their own path. Counts are keyed the same way on every path, and the sparse rows are sampled in numeric order, so for the same seed both paths draw the **same outcomes**. In an experiment spec: `runner: {name: numpy, sparse: true}`.
+
 ### Sampling in `NumpyFastRunner`
 
 The runner only uses numpy's own, well-tested random generators: nothing in its sampling has to be reviewed to trust a result.

@@ -38,7 +38,8 @@ quantum_or_lib/
 │   └── phase.py          # Phase rotation primitives (QAOA cost operator)
 ├── runners/              # Circuit execution backends (translate the IR to a native framework)
 │   ├── _base.py          # Abstract contracts and parameter resolution
-│   ├── numpy_runner.py   # Bare-metal statevector simulator (fastest for small circuits)
+│   ├── numpy_runner.py   # Bare-metal simulator: product-state, dense or sparse statevector
+│   ├── _sparse.py        # Sparse statevector (non-zero basis states only: Grover/QMF oracles)
 │   ├── aer_runner.py     # Qiskit Aer local simulator
 │   ├── ibm_runner.py     # IBM Quantum hardware
 │   ├── matcha_runner.py  # Quantum Matcha Tea (MPS/TTN, qiskit<2)
@@ -74,6 +75,8 @@ qc.rz(1.57, 2)
 from quantum_or_lib.core.parameter import Parameter
 qc.rz(Parameter("gamma_0") * 2.0, 3)
 ```
+
+**Multi-controlled X is abstract.** `qc.mcx(controls, target)` stays one gate in the IR; each runner applies it with its own implementation (numpy: native flip, Aer/IBM/Matcha: Qiskit `MCXGate` and its transpiler synthesis, myQLM: `X.ctrl(n)`, PennyLane: `MultiControlledX`). Ancillas are never required: `qc.mcx(controls, target, ancillas=...)` only passes clean qubits as a hint a runner may use. `qc.inverse()` returns the inverse circuit, for compute / uncompute oracles.
 
 **Problem repos own the modelling.** The lib does not include problem implementations. Each problem lives in its own repo and inherits from `QuantumOptimizationProblem` plus the algorithm mixins it supports.
 
@@ -181,7 +184,7 @@ class MyProblem(QuantumOptimizationProblem, QMFMixin, QAOAMixin):
         return ...
 
     def get_ancillas(self) -> list:
-        # Qubit indices available to borrow (must be |0⟩ after the oracle)
+        # Optional (default []): clean qubits a runner may borrow to decompose MCX
         return ...
 
     def get_grover_oracle(self, threshold=None) -> QCircuit:       # QMFMixin

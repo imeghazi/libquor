@@ -89,18 +89,20 @@ class QuantumOptimizationProblem(ABC):
             Number of qubits as a positive integer.
         """
 
-    @abstractmethod
     def get_ancillas(self) -> list:
         """
-        Returns qubit indices available as ancillas for algorithm-level operations
-        (diffuser MCX, etc.). These qubits must always be in |0⟩ when borrowed —
-        guaranteed since the oracle fully uncomputes before returning.
+        Optional hint: qubit indices that are |0⟩ whenever an algorithm-level
+        operation (diffuser MCX, etc.) runs — guaranteed when the oracle fully
+        uncomputes before returning.
 
-        Must return at least num_decision_qubits - 2 qubits.
+        Runners may borrow them to decompose multi-controlled gates; they are
+        never required (simulators apply MCX natively and the Qiskit
+        transpiler finds idle qubits by itself). Default: none.
 
         Returns:
-            List of qubit indices.
+            List of qubit indices, disjoint from the decision qubits.
         """
+        return []
 
     @abstractmethod
     def solve_exactly(self) -> dict[str, Any]:

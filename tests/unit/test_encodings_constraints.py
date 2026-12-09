@@ -72,11 +72,10 @@ def test_encode_2d_matrix_is_a_lookup_table():
         assert read_int(res, [2, 3]) == m[i][j]
 
 
-def test_load_value_needs_ancillas_beyond_two_controls():
-    with pytest.raises(ValueError):
-        encodings.load_value(QCircuit(5), 1, [0, 1, 2], [3])
+@pytest.mark.parametrize("ancillas", [None, [4]])
+def test_load_value_ancillas_are_an_optional_hint(ancillas):
     qc = QCircuit(5)
-    encodings.load_value(qc, 1, [0, 1, 2], [3], ancillas=[4])
+    encodings.load_value(qc, 1, [0, 1, 2], [3], ancillas=ancillas)
     assert classical_run(qc, [1, 1, 1, 0, 0])[3] == 1
     assert classical_run(qc, [1, 0, 1, 0, 0])[3] == 0
 

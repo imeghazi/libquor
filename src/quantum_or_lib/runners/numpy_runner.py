@@ -1,13 +1,18 @@
 """
 quantum_or_lib/runners/numpy_runner.py
 
-NumpyFastRunner — bare-metal numpy statevector simulator for small circuits.
+NumpyFastRunner — bare-metal numpy simulator for small circuits.
+
+Three simulation paths, chosen per circuit:
+    product state  (no multi-qubit gate)   -> per-qubit amplitudes, all points at once
+    sparse         (few branching qubits)  -> only the non-zero basis states (_sparse.py)
+    dense          (otherwise)             -> full statevector, <= 31 qubits
 """
 
 import numpy as np
 
 from quantum_or_lib.core.circuit import QCircuit
-from quantum_or_lib.runners import _sampling
+from quantum_or_lib.runners import _sampling, _sparse
 from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit, Counts
 from quantum_or_lib.runners._hamiltonian import expectation_from_counts
 
@@ -18,7 +23,15 @@ class NumpyFastRunner(BaseRunner):
     Hyper-optimized for small parametric circuits (<15 qubits).
     """
 
-    def __init__(self, legacy_sampling: bool = False):
+    # Auto-detection of the sparse path: circuits wider than the dense limit,
+    # or of at least SPARSE_MIN_QUBITS qubits with at least SPARSE_MARGIN
+    # qubits never touched by a branching gate (h, rx, ry): the sparse state
+    # then has (typically) <= 2^(n - SPARSE_MARGIN) rows instead of 2^n.
+    DENSE_MAX_QUBITS = 31
+    SPARSE_MIN_QUBITS = 16
+    SPARSE_MARGIN = 8
+
+    def __init__(self, legacy_sampling: bool = False, sparse: bool | None = None):
         """
         Args:
             legacy_sampling: draw the samples from the global np.random
@@ -26,9 +39,20 @@ class NumpyFastRunner(BaseRunner):
                 Default: numpy's Generator over SFC64, one stream per point
                 seeded from np.random (runners/_sampling.py), ~2x faster;
                 np.random.seed still makes runs reproducible.
+            sparse: simulate entangling circuits on a sparse statevector
+                (only the basis states with a non-zero amplitude, any number
+                of qubits): True always, False never (dense, <= 31 qubits),
+                None (default) when detected as worthwhile (use_sparse).
+                Product-state circuits keep their own, faster path. Counts
+                are keyed and sampled the same way on every path.
         """
         self.legacy_sampling = legacy_sampling
-        print("Backend: NumpyFastRunner" + (" (legacy sampling)" if legacy_sampling else ""))
+        self.sparse = sparse
+        mode = {True: "sparse", False: "dense", None: "auto"}[sparse]
+        print(
+            f"Backend: NumpyFastRunner ({mode}"
+            + (", legacy sampling)" if legacy_sampling else ")")
+        )
         print("==================================")
 
     def compile(self, circuit: QCircuit) -> CompiledCircuit:
@@ -42,14 +66,15 @@ class NumpyFastRunner(BaseRunner):
             CompiledCircuit whose native form is the flattened QCircuit.
 
         Raises:
-            ValueError: if an entangling circuit exceeds 31 qubits.
+            ValueError: if an entangling circuit simulated densely exceeds
+                31 qubits.
 
         Symbolic parameters are kept and resolved at execute_compiled() time;
         a symbol missing from `params` raises TypeError there.
         """
         flat = self._prepare(circuit)
-        if not self._is_product_state(flat):
-            self._check_qubit_limit(flat, max_qubits=31)
+        if not self._is_product_state(flat) and not self.use_sparse(flat):
+            self._check_qubit_limit(flat, max_qubits=self.DENSE_MAX_QUBITS)
         param_map = {p: p for p in circuit.parameters()}
         return CompiledCircuit(native=flat, param_map=param_map)
 
@@ -60,11 +85,17 @@ class NumpyFastRunner(BaseRunner):
         Sample a compiled circuit at every point of params_list.
 
         Product-state circuits (no multi-qubit gate): all the points at once
-        (_simulate_density). Others: the full statevector, point by point.
+        (_simulate_density). Others: the sparse or the full statevector,
+        point by point.
         """
         flat = compiled.native
         if self._is_product_state(flat):
             return self._simulate_density(flat, shots, params_list)
+        if self.use_sparse(flat):
+            return [
+                self._sample_sparse(self._simulate_sparse(flat, params), shots)
+                for params in params_list
+            ]
         return [
             Counts(self._sample(self._simulate_statevector(flat, params), flat, shots))
             for params in params_list
@@ -201,6 +232,51 @@ class NumpyFastRunner(BaseRunner):
 
         return state.ravel()
 
+    # ------------------------------------------------------------------
+    # Sparse path
+    # ------------------------------------------------------------------
+
+    def use_sparse(self, flat_circuit: QCircuit) -> bool:
+        """
+        Whether an entangling circuit runs on the sparse statevector.
+
+        sparse=True/False forces it; None (auto) chooses it for circuits wider
+        than DENSE_MAX_QUBITS, or of >= SPARSE_MIN_QUBITS qubits where at least
+        SPARSE_MARGIN qubits never see a branching gate (h, rx, ry), e.g.
+        oracle ancillas.
+        """
+        if self.sparse is not None:
+            return self.sparse
+        n = flat_circuit.num_qubits
+        if n > self.DENSE_MAX_QUBITS:
+            return True
+        return (
+            n >= self.SPARSE_MIN_QUBITS
+            and len(_sparse.branching_qubits(flat_circuit)) <= n - self.SPARSE_MARGIN
+        )
+
+    def _simulate_sparse(self, flat_circuit: QCircuit, params: dict[str, float]):
+        """Run the circuit on a sparse statevector (_sparse.SparseState)."""
+        return _sparse.simulate(flat_circuit, lambda p: self._resolve_numeric_param(p, params))
+
+    def _sample_sparse(self, state, shots: int) -> Counts:
+        """
+        Sample a sparse state like _sample samples the dense one: same keys
+        (every qubit, qubit 0 leftmost), outcomes in numeric order, same
+        random streams. The rows are sorted in numeric order first, so the
+        cumulative distribution is the dense one without its zeros: with the
+        same seed, both paths draw the same outcomes.
+        """
+        order = np.argsort(state.keys(), kind="stable")
+        rows = state.rows[order]
+        probabilities = state.probabilities()[order]
+        if self.legacy_sampling:
+            drawn = np.random.choice(len(probabilities), size=shots, p=probabilities)
+        else:
+            drawn = _sampling.categorical(probabilities, shots, _sampling.point_seeds(1)[0])
+        outcomes, occ = np.unique(drawn, return_counts=True)
+        return Counts(bits=rows[outcomes], occ=occ.astype(np.int64))
+
     # Single-qubit gates as functions of their angle (an array, one value
     # per point) returning the 2x2 matrix entries.
     _PRODUCT_GATES = {
@@ -334,6 +410,10 @@ class NumpyFastRunner(BaseRunner):
         if diagonal and self._is_product_state(compiled.native):
             counts = self._simulate_density(compiled.native, 8192, [params])[0]
             return expectation_from_counts(counts, hamiltonian)
+
+        if self.use_sparse(compiled.native):
+            state = self._simulate_sparse(compiled.native, params)
+            return float(sum(coef * state.expectation(p) for coef, p in hamiltonian))
 
         state = self._simulate_statevector(compiled.native, params)
         exp_val = 0.0
