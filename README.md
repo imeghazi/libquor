@@ -38,7 +38,8 @@ quantum_or_lib/
 │   └── phase.py          # Phase rotation primitives (QAOA cost operator)
 ├── runners/              # Circuit execution backends (translate the IR to a native framework)
 │   ├── _base.py          # Abstract contracts and parameter resolution
-│   ├── numpy_runner.py   # Bare-metal statevector simulator (fastest for small circuits)
+│   ├── numpy_runner.py   # Bare-metal simulator: product-state, dense or sparse statevector
+│   ├── _sparse.py        # Sparse statevector (non-zero basis states only: Grover/QMF oracles)
 │   ├── aer_runner.py     # Qiskit Aer local simulator
 │   ├── ibm_runner.py     # IBM Quantum hardware
 │   ├── matcha_runner.py  # Quantum Matcha Tea (MPS/TTN, qiskit<2)

@@ -54,6 +54,12 @@ def _numpy():
     return NumpyFastRunner()
 
 
+def _numpy_sparse():
+    from quantum_or_lib.runners.numpy_runner import NumpyFastRunner
+
+    return NumpyFastRunner(sparse=True)
+
+
 def _aer(**kwargs):
     def build():
         from quantum_or_lib.runners.aer_runner import AerRunner
@@ -96,6 +102,8 @@ RUNNERS: dict[str, RunnerSpec] = {
     s.name: s
     for s in [
         RunnerSpec("numpy", "core", ("numpy",), _numpy),
+        # NumpyFastRunner forced on its sparse statevector path.
+        RunnerSpec("numpy_sparse", "core", ("numpy",), _numpy_sparse),
         RunnerSpec("aer", "qiskit", ("qiskit_aer",), _aer()),
         RunnerSpec("aer_mps", "qiskit", ("qiskit_aer",), _aer(method="matrix_product_state")),
         RunnerSpec(

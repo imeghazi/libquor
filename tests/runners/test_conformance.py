@@ -25,6 +25,7 @@ _FULL_REGISTER = (
 KNOWN_BUGS = {
     "test_measured_subset_keys_follow_clbits": {
         "numpy": _FULL_REGISTER,
+        "numpy_sparse": _FULL_REGISTER,
         "myqlm": _FULL_REGISTER,
         "matcha": _FULL_REGISTER,
         "pennylane": "BUG counts keyed by measured wires in qubit order, ignoring the clbit mapping",
