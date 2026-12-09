@@ -14,6 +14,14 @@ variables:
   UV_CACHE_DIR: "$CI_PROJECT_DIR/.uv-cache"
   UV_LINK_MODE: copy
   UV_PYTHON_DOWNLOADS: never
+  # Simulators (Aer, qtealeaves via BLAS) start one OpenMP thread per core
+  # they can see. A CI container sees every host core but gets a small CPU
+  # quota, so the threads fight over it: the aer_mps / ibm / matcha jobs ran
+  # past the 1 h limit while the same tests take ~30 s locally. The test
+  # circuits are tiny (<= 16 qubits): one thread is fastest.
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
 
 # ---------------------------------------------------------------------------
 # Tests

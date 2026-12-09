@@ -110,9 +110,11 @@ RUNNERS: dict[str, RunnerSpec] = {
             "ibm", "ibm", ("qiskit_ibm_runtime", "qiskit_aer"), _ibm_fake,
             exact_expval=False, max_qubits=16,
         ),
+        # qtealeaves draws projective-measurement shots one by one in Python
+        # (~1 ms per shot): fewer shots, as for myqlm.
         RunnerSpec(
             "matcha", "matcha", ("qmatchatea", "qtealeaves"), _matcha,
-            exact_expval=False, nondiagonal=False,
+            exact_expval=False, nondiagonal=False, shots=4_000,
         ),
     ]
 }
