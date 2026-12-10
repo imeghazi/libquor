@@ -64,6 +64,9 @@ def test_exact_vqe_evaluate_matches_reference(runner, runner_spec):
     result = algo.evaluate(theta)
     assert result.cost == pytest.approx(want, abs=runner_spec.expval_tol)
     assert result.counts is None
+    # classical bits only where something is measured
+    assert algo.build_circuit(theta, 2, measure=False).num_clbits == 0
+    assert algo.build_circuit(theta, 2).num_clbits == prob.num_decision_qubits
 
 
 def test_exact_vqe_converges(numpy_runner):
