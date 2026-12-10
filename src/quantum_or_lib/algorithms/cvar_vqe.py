@@ -9,9 +9,9 @@ Optimization using CVaR", Quantum 4, 256.
 The objective at theta is the CVaR_alpha of the sampled costs: the mean of
 the lowest alpha fraction of the shots (alpha = 1 gives the plain sampled
 VQE energy). Costs are computed classically from the decoded bitstrings, as
-in SampledVQE, so any problem implementing FVQEMixin (any encoding, ansatz
+in VQE, so any problem implementing FVQEMixin (any encoding, ansatz
 and initial parameters) works unchanged; only the objective and the default
-optimizer (gradient-free COBYLA) differ from SampledVQE.
+optimizer (gradient-free COBYLA) differ from VQE.
 
     from quantum_or_lib.algorithms import CVaRVQE
 
@@ -22,7 +22,7 @@ optimizer (gradient-free COBYLA) differ from SampledVQE.
 import numpy as np
 
 from quantum_or_lib.algorithms._result import EvalResult
-from quantum_or_lib.algorithms.sampled_vqe import SampledVQE
+from quantum_or_lib.algorithms.vqe import VQE
 from quantum_or_lib.algorithms.optimizers.scipy_optimizer import ScipyOptimizer
 
 
@@ -46,16 +46,19 @@ def cvar(costs: np.ndarray, weights: np.ndarray, alpha: float) -> float:
     return float((costs * taken).sum() / taken.sum())
 
 
-class CVaRVQE(SampledVQE):
+class CVaRVQE(VQE):
     """
     VQE minimising the CVaR_alpha of the sampled costs.
 
     Same circuit, ansatz, initial parameters, histories and extra
-    (stop_reason, n_samples, n_cost_evals) as SampledVQE; energy_history holds the
+    (stop_reason, n_samples, n_cost_evals) as VQE; energy_history holds the
     CVaR objective of each evaluation and extra of each evaluation the plain
     mean cost. One optimizer iteration is one objective evaluation (one
     circuit execution) with COBYLA, so max_eval bounds the evaluations.
     """
+
+    #: The CVaR of the samples needs samples.
+    estimations = ("sampling",)
 
     def __init__(self, problem, runner, optimizer=None, alpha: float = 0.1):
         """
@@ -81,7 +84,7 @@ class CVaRVQE(SampledVQE):
 
     def _result(self, counts, costs: np.ndarray) -> EvalResult:
         """
-        EvalResult of one point (sampling as in SampledVQE._evaluate): cost =
+        EvalResult of one point (sampled as in VQE._sample): cost =
         CVaR_alpha of the costs, best_cost = the lowest sampled cost, the
         counts and extra["mean_cost"] = the plain mean cost.
         """
@@ -95,7 +98,7 @@ class CVaRVQE(SampledVQE):
 
     def run(self, *args, tau: int | None = None, **kwargs):
         """
-        SampledVQE.run with the CVaR objective. `tau` (FVQE's filter order)
+        VQE.run with the CVaR objective. `tau` (FVQE's filter order)
         has no effect here and is accepted only so both share their run kwargs.
         """
         return super().run(*args, **kwargs)

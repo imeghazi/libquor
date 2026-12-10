@@ -1,4 +1,4 @@
-"""VQE, FVQE, SampledVQE and QMF (Grover minimum finding) on every runner, plus API checks."""
+"""VQE (sampled and exact), FVQE and QMF (Grover minimum finding) on every runner, plus API checks."""
 
 import contextlib
 import io
@@ -10,7 +10,6 @@ from quantum_or_lib.algorithms.fvqe import FVQE
 from quantum_or_lib.algorithms.optimizers.gradient_descent import GradientDescent
 from quantum_or_lib.algorithms.optimizers.gradients.finite_difference import FiniteDifference
 from quantum_or_lib.algorithms.qmf import QMF
-from quantum_or_lib.algorithms.sampled_vqe import SampledVQE
 from quantum_or_lib.algorithms.vqe import VQE
 from quantum_or_lib.ansatzes.ry_brickwork import ry_brickwork_ansatz
 from quantum_or_lib.core.circuit import QCircuit
@@ -51,27 +50,54 @@ def test_ry_brickwork_structure_and_validation():
 # --------------------------------------------------------------------------
 
 
-def test_vqe_evaluate_matches_reference(runner, runner_spec):
+def test_exact_vqe_evaluate_matches_reference(runner, runner_spec):
     prob = MaxCut()
-    algo = VQE(prob, runner, ry_brickwork_ansatz, optimizer=SingleEvaluation())
+    algo = VQE(prob, runner, optimizer=SingleEvaluation(), estimation="exact")
     with quiet():
         # p=2: with p=1 the ansatz has no CX and numpy samples product states
-        res = algo.run(p=2, max_eval=2, num_shots=128, output_level=SILENT)
+        res = algo.run(p=2, max_eval=2, num_shots=128, initial_params=np.full(8, 0.4), output_level=SILENT)
     assert res.final_params.shape == (8,)
+    assert res.extra["estimation"] == "exact" and res.extra["n_samples"] == 128
+    assert sum(dict(res.final_counts).values()) == 128
     theta = np.array([0.3, 1.2, -0.5, 2.0, 0.7, -1.1, 0.2, 1.4])
-    want = ref.expectation(algo.build_circuit(theta, 2), prob.get_hamiltonian())
-    assert algo.evaluate(theta).cost == pytest.approx(want, abs=runner_spec.expval_tol)
+    want = ref.expectation(algo.build_circuit(theta, 2, measure=False), prob.get_hamiltonian())
+    result = algo.evaluate(theta)
+    assert result.cost == pytest.approx(want, abs=runner_spec.expval_tol)
+    assert result.counts is None
 
 
-def test_vqe_converges(numpy_runner):
+def test_exact_vqe_converges(numpy_runner):
     pytest.importorskip("scipy")
     from quantum_or_lib.algorithms.optimizers.scipy_optimizer import ScipyOptimizer
 
+    np.random.seed(0)
     with quiet():
-        res = VQE(MaxCut(), numpy_runner, ry_brickwork_ansatz, ScipyOptimizer("COBYLA")).run(
-            p=2, max_eval=150, num_shots=1000, output_level=SILENT
+        res = VQE(MaxCut(), numpy_runner, ScipyOptimizer("COBYLA"), estimation="exact").run(
+            p=2, max_eval=150, num_shots=1000, initial_params=np.full(8, 0.4), output_level=SILENT
         )
     assert res.final_best_cost == MaxCut().solve_exactly()["cost"]
+
+
+def test_exact_and_sampled_energies_agree(numpy_runner):
+    """The sampled energy is an estimate of the exact one."""
+    theta = np.array([0.3, 1.2, -0.5, 2.0, 0.7, -1.1, 0.2, 1.4])
+    energies = {}
+    for estimation in ("exact", "sampling"):
+        algo = VQE(MaxCut(), numpy_runner, optimizer=SingleEvaluation(), estimation=estimation)
+        with quiet():
+            algo.run(p=2, max_eval=1, num_shots=200_000, initial_params=theta, output_level=SILENT)
+        energies[estimation] = algo.evaluate(theta).cost
+    assert energies["sampling"] == pytest.approx(energies["exact"], abs=0.02)
+
+
+def test_estimation_is_checked(numpy_runner):
+    from quantum_or_lib.algorithms.cvar_vqe import CVaRVQE
+
+    with pytest.raises(ValueError):
+        VQE(MaxCut(), numpy_runner, estimation="analytic")
+    with pytest.raises(TypeError):  # FVQE / CVaR-VQE objectives need samples
+        FVQE(MaxCut(), numpy_runner, estimation="exact")
+    assert FVQE.estimations == CVaRVQE.estimations == ("sampling",)
 
 
 # --------------------------------------------------------------------------
@@ -129,7 +155,7 @@ def test_fvqe_requires_mixin(numpy_runner):
 def test_sampled_vqe_energy_is_the_mean_sampled_cost(runner):
     prob = MaxCut()
     with quiet():
-        algorithm = SampledVQE(prob, runner, optimizer=SingleEvaluation())
+        algorithm = VQE(prob, runner, optimizer=SingleEvaluation())
         algorithm.run(p=1, max_eval=1, num_shots=500, initial_params=np.full(4, np.pi / 3), output_level=SILENT)
     result = algorithm.evaluate(np.full(4, 0.7))
     counts = result.counts.to_dict()
@@ -146,13 +172,13 @@ def test_sampled_vqe_optimizer_is_swappable(numpy_runner):
 
     pytest.importorskip("scipy")
     with quiet():
-        default = SampledVQE(MaxCut(), numpy_runner)
+        default = VQE(MaxCut(), numpy_runner)
     assert isinstance(default.optimizer, GradientDescent)
     assert isinstance(default.optimizer.gradient_estimator, ParameterShift)
     for optimizer in (GradientDescent(ParameterShift(), lr=0.2), ScipyOptimizer(method="COBYLA", relative_tol=True)):
         np.random.seed(1)
         with quiet():
-            res = SampledVQE(MaxCut(), numpy_runner, optimizer=optimizer).run(
+            res = VQE(MaxCut(), numpy_runner, optimizer=optimizer).run(
                 p=1, max_eval=30, num_shots=2000, initial_params=np.full(4, 0.4), output_level=SILENT
             )
         hist = res.histories["energy_history"]
@@ -165,7 +191,7 @@ def test_fvqe_and_cvar_vqe_are_sampled_vqes_with_their_own_defaults(numpy_runner
     from quantum_or_lib.algorithms.optimizers.scipy_optimizer import ScipyOptimizer
 
     pytest.importorskip("scipy")
-    assert issubclass(FVQE, SampledVQE) and issubclass(CVaRVQE, SampledVQE)
+    assert issubclass(FVQE, VQE) and issubclass(CVaRVQE, VQE)
     with quiet():
         assert isinstance(FVQE(MaxCut(), numpy_runner).optimizer, FilteredNaturalGradient)
         assert isinstance(CVaRVQE(MaxCut(), numpy_runner).optimizer, ScipyOptimizer)
@@ -184,7 +210,7 @@ def test_fixed_parameters_samples_as_gradient_descent_but_keeps_theta(numpy_runn
                             ("fixed", FixedParameters(ParameterShift()))]:
         np.random.seed(1)
         with quiet():
-            runs[name] = SampledVQE(MaxCut(), numpy_runner, optimizer=optimizer).run(
+            runs[name] = VQE(MaxCut(), numpy_runner, optimizer=optimizer).run(
                 p=1, max_eval=8, num_shots=500, initial_params=theta0, output_level=SILENT
             )
     np.testing.assert_array_equal(runs["fixed"].final_params, theta0)

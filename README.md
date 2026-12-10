@@ -239,8 +239,8 @@ result = QAOA(problem, runner, optimizer=ScipyOptimizer(method="COBYLA")).run(
     p=3, num_shots=1024, max_eval=200
 )
 
-# VQE
-result = VQE(problem, runner, ansatz=ry_brickwork_ansatz).run(p=2, num_shots=1024)
+# VQE: sampled energy (default) or exact expectation value of get_hamiltonian()
+result = VQE(problem, runner, estimation="exact").run(p=2, max_eval=200, num_shots=1024)
 ```
 
 ---
