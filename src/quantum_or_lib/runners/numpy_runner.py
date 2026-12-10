@@ -13,7 +13,7 @@ import numpy as np
 
 from quantum_or_lib.core.circuit import QCircuit
 from quantum_or_lib.runners import _sampling, _sparse
-from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit, Counts
+from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit, Counts, clbit_sources
 from quantum_or_lib.runners._hamiltonian import expectation_from_counts
 
 
@@ -76,7 +76,7 @@ class NumpyFastRunner(BaseRunner):
         if not self._is_product_state(flat) and not self.use_sparse(flat):
             self._check_qubit_limit(flat, max_qubits=self.DENSE_MAX_QUBITS)
         param_map = {p: p for p in circuit.parameters()}
-        return CompiledCircuit(native=flat, param_map=param_map)
+        return CompiledCircuit(native=flat, param_map=param_map, clbit_sources=clbit_sources(flat))
 
     def _execute_points(
         self, compiled: CompiledCircuit, params_list: list[dict[str, float]], shots: int
@@ -86,20 +86,23 @@ class NumpyFastRunner(BaseRunner):
 
         Product-state circuits (no multi-qubit gate): all the points at once
         (_simulate_density). Others: the sparse or the full statevector,
-        point by point.
+        point by point. Outcomes are over every qubit; execute_compiled
+        keys them by classical bit (CompiledCircuit.clbit_sources).
         """
         flat = compiled.native
         if self._is_product_state(flat):
-            return self._simulate_density(flat, shots, params_list)
-        if self.use_sparse(flat):
-            return [
+            sampled = self._simulate_density(flat, shots, params_list)
+        elif self.use_sparse(flat):
+            sampled = [
                 self._sample_sparse(self._simulate_sparse(flat, params), shots)
                 for params in params_list
             ]
-        return [
-            Counts(self._sample(self._simulate_statevector(flat, params), flat, shots))
-            for params in params_list
-        ]
+        else:
+            sampled = [
+                Counts(self._sample(self._simulate_statevector(flat, params), flat, shots))
+                for params in params_list
+            ]
+        return sampled
 
     def _execute(self, compiled: CompiledCircuit, params: dict[str, float], shots: int) -> Counts:
         """One point: _execute_points with a single point."""
@@ -518,3 +521,4 @@ class NumpyFastRunner(BaseRunner):
         state[idx_A] = state[idx_B]
         state[idx_B] = temp
         return state
+

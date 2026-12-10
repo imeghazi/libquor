@@ -134,9 +134,13 @@ class FVQEMixin(ABC):
         pass
 
     def get_fvqe_state_preparation(self) -> QCircuit:
-        """Défaut : |0...0⟩, ansatz part de zéro."""
-        n = self.num_qubits
-        return QCircuit(num_qubits=n, num_clbits=n, name="StatePrep-FVQE")
+        """
+        Default: |0...0> on every qubit, the ansatz starts from zero.
+
+        No classical bits: the algorithm adds the ones it measures into
+        (QCircuit.ensure_clbits); VQE's exact estimation measures nothing.
+        """
+        return QCircuit(num_qubits=self.num_qubits, name="StatePrep-FVQE")
 
     def get_initial_params(p: int):
         """

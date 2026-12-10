@@ -1,10 +1,10 @@
 """
 quantum_or_lib/algorithms/fvqe.py
 
-Filtering VQE (Amaro et al., 2022): SampledVQE whose objective is the
+Filtering VQE (Amaro et al., 2022): VQE whose objective is the
 filtered value F = mean of cost^(-tau) over the shots, optimised by
 default with the filtered natural gradient and parameter-shift gradients.
-Circuit, batched sampling and run loop are SampledVQE's.
+Circuit, batched sampling and run loop are VQE's.
 """
 
 import numpy as np
@@ -16,11 +16,11 @@ from quantum_or_lib.algorithms.optimizers.f_natural_gradient import (
 from quantum_or_lib.algorithms.optimizers.gradients.parameter_shift import (
     ParameterShift,
 )
-from quantum_or_lib.algorithms.sampled_vqe import SampledVQE, _mean_cost
+from quantum_or_lib.algorithms.vqe import VQE, _mean_cost
 from quantum_or_lib.runners._base import Counts
 
 
-class FVQE(SampledVQE):
+class FVQE(VQE):
     """
     FVQE with parameter shift rule gradients and natural gradient learning rate.
 
@@ -28,6 +28,9 @@ class FVQE(SampledVQE):
     EvalResult of each point extra["filtered_F"], the objective the default
     optimizer (FilteredNaturalGradient) differentiates.
     """
+
+    #: The filtered objective needs samples.
+    estimations = ("sampling",)
 
     def __init__(self, problem, runner, optimizer=None):
         """
@@ -50,7 +53,7 @@ class FVQE(SampledVQE):
 
     def _result(self, counts: Counts, costs: np.ndarray) -> EvalResult:
         """
-        EvalResult of one point: SampledVQE's (mean cost, best cost, counts)
+        EvalResult of one point: VQE's (mean cost, best cost, counts)
         and extra["filtered_F"] = mean of cost^(-tau) over the shots.
         """
         occ = counts.occ
@@ -71,11 +74,11 @@ class FVQE(SampledVQE):
 
     def run(self, *args, tau: int | None = None, **kwargs):
         """
-        SampledVQE.run with the filter order set first.
+        VQE.run with the filter order set first.
 
         Args:
             tau:      filter order. Defaults to problem.get_filter_order().
-            **kwargs: SampledVQE.run arguments (p, max_eval, num_shots,
+            **kwargs: VQE.run arguments (p, max_eval, num_shots,
                       initial_params, ansatz, state_prep, optimizer,
                       output_level, tol, patience, min_iterations, plateau).
         """

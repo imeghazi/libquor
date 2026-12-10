@@ -21,8 +21,7 @@ Here is a minimal example to solve a problem using the VQE (Variational Quantum 
 ```python
 from quantum_or_lib.algorithms import VQE
 from quantum_or_lib.runners import NumpyFastRunner
-from quantum_or_lib.ansatz.ry_brickwork import ry_brickwork_ansatz
-from scipy.optimize import minimize
+from quantum_or_lib.algorithms.optimizers.scipy_optimizer import ScipyOptimizer
 
 # 1. Problem instantiation (Assuming 'MyKnapsack' is defined in your code)
 problem = MyKnapsack(items=[...], max_weight=15)
@@ -30,19 +29,22 @@ problem = MyKnapsack(items=[...], max_weight=15)
 # 2. Choice of Runner (Numpy is extremely fast for small circuits)
 runner = NumpyFastRunner()
 
-# 3. Algorithm configuration
+# 3. Algorithm configuration: the energy is the mean sampled cost
+#    (estimation="sampling", the default) or the exact expectation value of
+#    problem.get_hamiltonian() (estimation="exact"). The ansatz is the
+#    problem's (get_ansatz), or pass ansatz= to run().
 algorithm = VQE(
     problem=problem,
     runner=runner,
-    ansatz=ry_brickwork_ansatz,
-    optimizer=lambda f, x0, maxiter=None: minimize(f, x0, method="COBYLA")
+    optimizer=ScipyOptimizer(method="COBYLA"),
+    estimation="exact",
 )
 
 # 4. Execution (with depth p=2)
-result = algorithm.run(p=2, num_shots=1024)
+result = algorithm.run(p=2, max_eval=200, num_shots=1024)
 
-print(f"Best solution found: {result.best_bitstring}")
-print(f"Cost: {result.best_cost}")
+print(f"Best solution found: {result.final_best_bitstring}")
+print(f"Cost: {result.final_best_cost}")
 ```
 
 !!! tip "Switching Backends"
