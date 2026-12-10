@@ -9,7 +9,7 @@ QCircuit IR into a Qiskit QuantumCircuit, and passes it to qmatchatea.
 Supports pre-compiled parameterized circuits for variational algorithms.
 """
 
-from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit
+from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit, clbit_sources
 from quantum_or_lib.runners._hamiltonian import expectation_from_counts
 from quantum_or_lib.core.circuit import QCircuit
 
@@ -165,8 +165,10 @@ class MatchaRunner(BaseRunner):
         """Compiles a symbolic circuit once for Matcha."""
         flat_circuit = circuit.flatten()
         native_qc, param_map = self._to_backend(flat_circuit)
-
-        return CompiledCircuit(native=native_qc, param_map=param_map)
+        # Projective samples are over every qubit: execute_compiled keys them by clbit.
+        return CompiledCircuit(
+            native=native_qc, param_map=param_map, clbit_sources=clbit_sources(flat_circuit)
+        )
 
     def _execute(
         self, compiled: CompiledCircuit, params: dict[str, float], shots: int
@@ -185,25 +187,12 @@ class MatchaRunner(BaseRunner):
         self, compiled: CompiledCircuit, params: dict[str, float], hamiltonian: list
     ) -> float:
         """Estimates expectation value from counts for a compiled circuit."""
-        counts = self.execute_compiled(compiled, params, shots=8192)
+        # The samples over every qubit (H acts on qubits), not the counts
+        # keyed by classical bit that execute_compiled returns.
+        counts = self._execute(compiled, params, shots=8192)
         return expectation_from_counts(counts, hamiltonian)
 
-    # ------------------------------------------------------------------
-    # Standard Execution Flow
-
-    def execute(self, circuit: QCircuit, shots: int) -> dict[str, int]:
-        """Executes a concrete circuit on Matcha Tea."""
-        if shots <= 0:
-            raise ValueError(f"shots must be positive, got {shots}.")
-
-        flat_circuit = self._prepare(circuit)
-        native_qc, _ = self._to_backend(flat_circuit)
-        return self._simulate(native_qc, shots)
-
-    def expectation_value(self, circuit: QCircuit, hamiltonian: list) -> float:
-        """Estimates expectation value from counts."""
-        counts = self.execute(circuit, shots=8192)
-        return expectation_from_counts(counts, hamiltonian)
+    # execute / expectation_value: BaseRunner's (compile, then the compiled path).
 
     @property
     def config(self) -> dict:

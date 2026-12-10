@@ -49,13 +49,36 @@ class CompiledCircuit:
     A pre-compiled circuit ready for repeated execution with different parameters.
 
     Attributes:
-        native:    backend-specific circuit object (flat and concrete).
-        param_map: symbolic name → backend parameter object.
-                   Empty dict if the circuit has no symbolic parameters.
+        native:        backend-specific circuit object (flat and concrete).
+        param_map:     symbolic name → backend parameter object.
+                       Empty dict if the circuit has no symbolic parameters.
+        clbit_sources: for a backend that samples every qubit (numpy, myQLM,
+                       Matcha, PennyLane): clbit_sources(flat circuit), the
+                       qubit measured into each classical bit; execute_compiled
+                       then keys the counts by classical bit. None: the
+                       backend's keys are already the counts keys.
     """
 
     native: Any
     param_map: dict[str, Any] = field(default_factory=dict)
+    clbit_sources: np.ndarray | None = None
+
+
+def clbit_sources(flat: QCircuit) -> np.ndarray | None:
+    """
+    The qubit measured into each classical bit of a flat circuit (-1: none),
+    or None when outcomes over every qubit (qubit 0 leftmost) are already
+    the counts keys: nothing measured, or every qubit q measured into clbit q.
+    """
+    measures = [inst for inst in flat.instructions if inst.gate == "measure"]
+    if not measures:
+        return None
+    sources = np.full(flat.num_clbits, -1, dtype=np.int64)
+    for inst in measures:
+        sources[inst.clbits[0]] = inst.qubits[0]
+    if len(sources) == flat.num_qubits and (sources == np.arange(flat.num_qubits)).all():
+        return None
+    return sources
 
 
 class Counts(Mapping[str, int]):
@@ -209,9 +232,13 @@ class BaseRunner(ABC):
         """
         if shots <= 0:
             raise ValueError(f"shots must be positive, got {shots}.")
-        if isinstance(params, dict):
-            return self._execute_points(compiled, [params], shots)[0]
-        return self._execute_points(compiled, list(params), shots)
+        single = isinstance(params, dict)
+        results = self._execute_points(compiled, [params] if single else list(params), shots)
+        if compiled.clbit_sources is not None:
+            results = [counts_by_clbit(Counts(c) if not isinstance(c, Counts) else c,
+                                       compiled.clbit_sources)
+                       for c in results]
+        return results[0] if single else results
 
     def _execute_points(
         self, compiled: CompiledCircuit, params_list: list[dict[str, float]], shots: int
@@ -374,3 +401,22 @@ class BaseRunner(ABC):
                 return left / right
 
         return traverse(p._node)
+
+
+def counts_by_clbit(counts: "Counts", sources: np.ndarray) -> "Counts":
+    """
+    Counts of outcomes over every qubit, keyed by classical bit instead
+    (clbit 0 leftmost; a clbit nothing is measured into reads 0). Outcomes
+    that differ only on unmeasured qubits are merged, in numeric order.
+
+    Args:
+        counts:  outcomes over every qubit, qubit 0 leftmost.
+        sources: clbit_sources() of the circuit.
+    """
+    full = counts.bits
+    bits = np.zeros((len(full), len(sources)), dtype=np.uint8)
+    measured = sources >= 0
+    bits[:, measured] = full[:, sources[measured]]
+    rows, inverse = np.unique(bits, axis=0, return_inverse=True)
+    occ = np.bincount(inverse.ravel(), weights=counts.occ, minlength=len(rows)).astype(np.int64)
+    return Counts(bits=rows, occ=occ)

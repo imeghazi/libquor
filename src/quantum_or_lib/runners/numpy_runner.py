@@ -13,7 +13,7 @@ import numpy as np
 
 from quantum_or_lib.core.circuit import QCircuit
 from quantum_or_lib.runners import _sampling, _sparse
-from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit, Counts
+from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit, Counts, clbit_sources
 from quantum_or_lib.runners._hamiltonian import expectation_from_counts
 
 
@@ -76,7 +76,7 @@ class NumpyFastRunner(BaseRunner):
         if not self._is_product_state(flat) and not self.use_sparse(flat):
             self._check_qubit_limit(flat, max_qubits=self.DENSE_MAX_QUBITS)
         param_map = {p: p for p in circuit.parameters()}
-        return CompiledCircuit(native=flat, param_map=param_map)
+        return CompiledCircuit(native=flat, param_map=param_map, clbit_sources=clbit_sources(flat))
 
     def _execute_points(
         self, compiled: CompiledCircuit, params_list: list[dict[str, float]], shots: int
@@ -86,8 +86,8 @@ class NumpyFastRunner(BaseRunner):
 
         Product-state circuits (no multi-qubit gate): all the points at once
         (_simulate_density). Others: the sparse or the full statevector,
-        point by point. The outcomes, sampled on every qubit, are then keyed
-        by classical bit (_to_clbits), as Aer / IBM key them.
+        point by point. Outcomes are over every qubit; execute_compiled
+        keys them by classical bit (CompiledCircuit.clbit_sources).
         """
         flat = compiled.native
         if self._is_product_state(flat):
@@ -102,10 +102,7 @@ class NumpyFastRunner(BaseRunner):
                 Counts(self._sample(self._simulate_statevector(flat, params), flat, shots))
                 for params in params_list
             ]
-        sources = _clbit_sources(flat)
-        if sources is None:
-            return sampled
-        return [_to_clbits(counts, sources) for counts in sampled]
+        return sampled
 
     def _execute(self, compiled: CompiledCircuit, params: dict[str, float], shots: int) -> Counts:
         """One point: _execute_points with a single point."""
@@ -525,34 +522,3 @@ class NumpyFastRunner(BaseRunner):
         state[idx_B] = temp
         return state
 
-
-def _clbit_sources(flat: QCircuit) -> np.ndarray | None:
-    """
-    The qubit measured into each classical bit (-1: none), or None when the
-    outcomes sampled on every qubit are already the counts keys: nothing
-    measured, or every qubit q measured into clbit q.
-    """
-    measures = [inst for inst in flat.instructions if inst.gate == "measure"]
-    if not measures:
-        return None
-    sources = np.full(flat.num_clbits, -1, dtype=np.int64)
-    for inst in measures:
-        sources[inst.clbits[0]] = inst.qubits[0]
-    if len(sources) == flat.num_qubits and (sources == np.arange(flat.num_qubits)).all():
-        return None
-    return sources
-
-
-def _to_clbits(counts: Counts, sources: np.ndarray) -> Counts:
-    """
-    Counts of the outcomes sampled on every qubit, keyed by classical bit
-    (clbit 0 leftmost; a clbit nothing is measured into reads 0). Outcomes
-    that differ only on unmeasured qubits are merged, in numeric order.
-    """
-    full = counts.bits
-    bits = np.zeros((len(full), len(sources)), dtype=np.uint8)
-    measured = sources >= 0
-    bits[:, measured] = full[:, sources[measured]]
-    rows, inverse = np.unique(bits, axis=0, return_inverse=True)
-    occ = np.bincount(inverse.ravel(), weights=counts.occ, minlength=len(rows)).astype(np.int64)
-    return Counts(bits=rows, occ=occ)

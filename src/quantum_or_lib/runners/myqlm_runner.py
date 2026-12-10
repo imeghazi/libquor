@@ -7,7 +7,7 @@ Uses myQLM's local QPUs (PyLinalg by default) to execute circuits and
 compute expectation values. Fully supports parametric compilation for VQE/QAOA.
 """
 
-from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit
+from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit, clbit_sources
 from quantum_or_lib.core.circuit import QCircuit
 from quantum_or_lib.utils.optional import require
 
@@ -141,7 +141,10 @@ class MyQlmRunner(BaseRunner):
             else:
                 raise ValueError(f"MyQlmRunner: unsupported gate '{gate}'.")
 
-        return CompiledCircuit(native=prog.to_circ(), param_map=param_map)
+        # Samples are over every qubit: execute_compiled keys them by clbit.
+        return CompiledCircuit(
+            native=prog.to_circ(), param_map=param_map, clbit_sources=clbit_sources(flat)
+        )
 
     def _execute(
         self,

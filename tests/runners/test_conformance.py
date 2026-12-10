@@ -16,19 +16,9 @@ from quantum_or_lib.primitives.pauli_evolution import pauli_evolution
 from support import reference as ref
 from support.reference import read_int, write_int
 
-_FULL_REGISTER = (
-    "BUG counts keyed by every qubit (qubit order) instead of by classical bit; "
-    "differs from Aer/IBM whenever not all qubits are measured"
-)
 # {test name: {runner: reason}} -- strict xfails: fixing the bug makes the
 # test XPASS and fail, as a reminder to delete the entry.
-KNOWN_BUGS = {
-    "test_measured_subset_keys_follow_clbits": {
-        "myqlm": _FULL_REGISTER,
-        "matcha": _FULL_REGISTER,
-        "pennylane": "BUG counts keyed by measured wires in qubit order, ignoring the clbit mapping",
-    },
-}
+KNOWN_BUGS: dict[str, dict[str, str]] = {}
 
 
 @pytest.fixture(autouse=True)

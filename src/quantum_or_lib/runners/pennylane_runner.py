@@ -11,7 +11,7 @@ measurement type.
 By default uses ``lightning.qubit``, PennyLane's high-performance C++ simulator.
 """
 
-from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit
+from quantum_or_lib.runners._base import BaseRunner, CompiledCircuit, clbit_sources
 from quantum_or_lib.core.circuit import QCircuit
 from quantum_or_lib.utils.optional import require
 
@@ -57,8 +57,9 @@ class PennyLaneRunner(BaseRunner):
 
         Because PennyLane operates on functions rather than circuit objects,
         compilation produces a Python closure that replays the circuit's gate
-        sequence when called. Measurement wires are extracted from explicit
-        ``measure`` instructions, or default to all qubits if none are present.
+        sequence when called. Every wire is counted; execute_compiled then
+        keys the counts by classical bit from the ``measure`` instructions
+        (CompiledCircuit.clbit_sources).
 
         Args:
             circuit: QCircuit to compile. May contain BoxInstructions.
@@ -69,7 +70,7 @@ class PennyLaneRunner(BaseRunner):
             CompiledCircuit where ``native`` is a dict containing:
                 - ``"apply_gates"``    – closure ``(params: dict) -> None``
                   that applies all gates to the active PennyLane device.
-                - ``"measured_wires"`` – list of wire indices to measure.
+                - ``"measured_wires"`` – the wires counted: every qubit.
                 - ``"num_qubits"``     – total qubit count.
 
             ``param_map`` maps each symbolic parameter name to itself
@@ -78,9 +79,7 @@ class PennyLaneRunner(BaseRunner):
         flat = self._prepare(circuit)
         apply_gates = self._build_gate_closure(flat)
 
-        measured_wires = [
-            inst.qubits[0] for inst in flat.instructions if inst.gate == "measure"
-        ] or list(range(flat.num_qubits))
+        measured_wires = list(range(flat.num_qubits))
 
         native = {
             "apply_gates": apply_gates,
@@ -88,7 +87,7 @@ class PennyLaneRunner(BaseRunner):
             "num_qubits": flat.num_qubits,
         }
         param_map = {name: name for name in circuit.parameters()}
-        return CompiledCircuit(native=native, param_map=param_map)
+        return CompiledCircuit(native=native, param_map=param_map, clbit_sources=clbit_sources(flat))
 
     def _execute(
         self,
