@@ -141,7 +141,7 @@ uv run --extra qiskit pytest -m runner --runners=aer,aer_mps,aer_shots
 - Known bugs are `xfail(strict=True)` with a `BUG ...` reason: fixing one makes
   its test fail until the marker is removed.
 
-CI (`.gitlab-ci.yml`) runs one job per backend, each in its own environment
+CI (`.github/workflows/ci.yml`) runs one job per backend, each in its own environment
 built from `uv.lock`, so conflicting extras (matcha vs ibm) never meet. To
 reproduce a job locally without touching `.venv`:
 

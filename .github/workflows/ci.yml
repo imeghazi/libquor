@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_LINK_MODE: copy
+  # Simulators (Aer, qtealeaves via BLAS) start one OpenMP thread per visible
+  # core; the test circuits are tiny (<= 16 qubits): one thread is fastest.
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+
+# Each job installs ONE environment from uv.lock (`uv sync --locked`) with only
+# the extras it needs, then runs the tests for its runners. Backends that
+# cannot share an environment (matcha needs qiskit<2, ibm needs qiskit>=2)
+# therefore never meet. `--runners=<names>` makes a missing backend an error
+# instead of a silent skip.
+#
+#   core       every library test, numpy runner (+ ILP, optimizers)
+#   <backend>  `-m runner`: the runner-dependent tests (conformance +
+#              algorithms end to end) on that backend only
+jobs:
+  test:
+    name: test (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: core
+            extras: --extra scipy --extra bayesian --extra ilp
+            pytest: --runners=numpy
+          - name: qiskit-aer
+            extras: --extra qiskit --extra scipy
+            pytest: -m runner --runners=aer,aer_mps,aer_shots
+          - name: ibm
+            # IBMRunner on a local fake device (Aer): no account, no network.
+            extras: --extra ibm --extra qiskit --extra scipy
+            pytest: -m runner --runners=ibm
+          - name: myqlm
+            extras: --extra myqlm --extra scipy
+            pytest: -m runner --runners=myqlm
+          - name: pennylane
+            extras: --extra pennylane --extra scipy
+            pytest: -m runner --runners=pennylane
+          - name: matcha
+            # Separate resolution: qmatchatea pins qiskit<2 (see [tool.uv] conflicts).
+            extras: --extra matcha --extra scipy
+            pytest: -m runner --runners=matcha
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          cache-suffix: ${{ matrix.name }}
+      - name: Install
+        run: uv sync --locked ${{ matrix.extras }}
+      - name: Test
+        run: uv run --no-sync pytest ${{ matrix.pytest }} --junitxml=report.xml
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-${{ matrix.name }}
+          path: report.xml
